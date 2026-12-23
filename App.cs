@@ -79,6 +79,7 @@ namespace Kepit
 
         readonly PetView view = new PetView();
         readonly Monitor monitor = new Monitor(Monitor.DefaultRoot());
+        readonly ChatWatcher chat = new ChatWatcher();
         readonly Settings cfg = new Settings(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "kepit.settings.txt"));
         readonly WF.NotifyIcon tray = new WF.NotifyIcon();
         readonly Random rnd = new Random();
@@ -112,7 +113,8 @@ namespace Kepit
             tray.ContextMenuStrip.Items.Add("Open Claude", null, delegate { OpenClaude(); });
             tray.ContextMenuStrip.Items.Add("Quit", null, delegate { Close(); });
 
-            monitor.Start();
+            chat.Enabled = cfg.Get("chat", "1") == "1"; monitor.Chat = chat.Current;
+            chat.Start(); monitor.Start();
             DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render); timer.Interval = TimeSpan.FromMilliseconds(110); timer.Tick += Tick; timer.Start();
         }
 
@@ -210,6 +212,7 @@ namespace Kepit
             m.Items.Add(Item("Always on top", Topmost, delegate { Topmost = !Topmost; cfg.Set("topmost", Topmost ? 1 : 0); }));
             m.Items.Add(Item("Walk around when idle", wander, delegate { wander = !wander; walkLeft = 0; nextWalk = view.Frame + 10; cfg.Set("wander", wander ? 1 : 0); }));
             m.Items.Add(Item("Show status text", view.Label, delegate { view.Label = !view.Label; cfg.Set("label", view.Label ? 1 : 0); }));
+            m.Items.Add(Item("React to Claude chat", chat.Enabled, delegate { chat.Enabled = !chat.Enabled; cfg.Set("chat", chat.Enabled ? 1 : 0); }));
             m.Items.Add(Item("Start with Windows", AutoStart(), delegate { SetAutoStart(!AutoStart()); }));
             m.Items.Add(new Separator());
             m.Items.Add(Item("Quit", false, Close));
@@ -243,6 +246,7 @@ namespace Kepit
         {
             if (args.Length == 2 && args[0] == "--sheet") { Sheet(args[1]); return; }
             if (args.Length == 3 && args[0] == "--probe") { File.WriteAllText(args[2], new Monitor(args[1]).Scan(DateTime.UtcNow).ToString()); return; }
+            if (args.Length == 2 && args[0] == "--chattest") { File.WriteAllText(args[1], ChatWatcher.SelfTest()); return; }
             bool first;
             using (Mutex mx = new Mutex(true, "KepitDesktopPet", out first))
             {
