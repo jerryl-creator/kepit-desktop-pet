@@ -30,6 +30,7 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 - Drag to move, click to poke, double-click to open Claude, right-click for the menu.
 - Lost it off-screen? Tray icon > Bring Kepit back.
 - With several sessions open, "needs you" wins, then whichever is working.
+  If one finishes while another works, Kepit celebrates for 3 seconds and gets back to it.
 
 ## How it knows
 

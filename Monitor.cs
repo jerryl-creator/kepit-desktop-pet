@@ -14,7 +14,7 @@ namespace Kepit
     /// tool name and time are used; nothing is stored or sent anywhere.
     public class Monitor
     {
-        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue; public bool Side; }
+        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue; public bool Side; }
 
         readonly string root;
         readonly Dictionary<string, Track> tracks = new Dictionary<string, Track>();
@@ -59,7 +59,13 @@ namespace Kepit
                     Track t;
                     if (!tracks.TryGetValue(fi.FullName, out t)) { t = new Track(); tracks[fi.FullName] = t; }
                     if (t.Length == fi.Length) continue;
-                    try { ReadTail(fi, t); t.Length = fi.Length; } catch (IOException) { }
+                    try
+                    {
+                        DateTime before = t.At;
+                        ReadTail(fi, t); t.Length = fi.Length;
+                        if (t.Mood == Mood.Done && !t.Side && t.At != before && (now - t.At).TotalSeconds < 10) t.Cheer = now;
+                    }
+                    catch (IOException) { }
                 }
             }
 
@@ -71,6 +77,10 @@ namespace Kepit
                 int rank = m == Mood.NeedsYou ? 3 : m == Mood.Idle ? 0 : m == Mood.Done ? 1 : 2;
                 if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; }
             }
+            // One session finished while another works: celebrate for 3 seconds, then back to work.
+            if (bestRank == 2)
+                foreach (Track t in tracks.Values)
+                    if (t.Mood == Mood.Done && (now - t.Cheer).TotalSeconds < 3) best = Mood.Done;
             lock (gate)
             {
                 if (newest > lastActivity) lastActivity = newest;
