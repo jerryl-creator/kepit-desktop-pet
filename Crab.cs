@@ -1,0 +1,291 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Media;
+
+namespace Kepit
+{
+    public enum Outfit { Auto, None, Christmas, Snowman, NewYear, Raya, Deepavali, Merdeka, Halloween, Birthday }
+
+    /// Draws Kepit, a mochi crab, on a 68 x 56 pixel grid. Everything is code; there are no image files.
+    /// Style: flat colours, no outlines, one oversized claw, and a body that squashes and stretches.
+    public class Crab
+    {
+        public const int W = 68, H = 56;
+        const int CX = 32, Ground = 50;
+        const string Ink = "#3B1F1A", Skin = "#FFB84D", Claw = "#F2705E", Blush = "#FF8F6B";
+
+        static readonly Dictionary<string, Brush> brushes = new Dictionary<string, Brush>();
+        DrawingContext dc; double s;
+
+        static Brush B(string c)
+        {
+            Brush b;
+            if (!brushes.TryGetValue(c, out b)) { b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(c)); b.Freeze(); brushes[c] = b; }
+            return b;
+        }
+        void R(string c, double x, double y, double w, double h) { if (w > 0 && h > 0) dc.DrawRectangle(B(c), null, new Rect(x * s, y * s, w * s, h * s)); }
+        /// Rectangles (x,y,w,h ...) in one flat colour.
+        void Blob(string c, params int[] r) { for (int i = 0; i < r.Length; i += 4) R(c, r[i], r[i + 1], r[i + 2], r[i + 3]); }
+        void Arm(int x0, int y0, int x1, int y1)
+        {
+            int n = Math.Max(1, Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0)));
+            for (int i = 0; i <= n; i++) R(Claw, x0 + (x1 - x0) * i / n - 1, y0 + (y1 - y0) * i / n - 1, 3, 3);
+        }
+        /// The oversized claw: a round mitten with a notch, wrist at (x, y).
+        void BigClaw(int x, int y, bool open)
+        {
+            int g = open ? 1 : 0;
+            Blob(Claw, x - 3, y - 1, 7, 1, x - 4, y - 2, 9, 1, x - 5, y - 6, 11, 4,
+                 x - 5 - g, y - 9, 4, 4, x - 4 - g, y - 10, 3, 1, x + 1 + g, y - 9, 5, 4, x + 2 + g, y - 10, 3, 1);
+        }
+        void SmallClaw(int x, int y, bool open)
+        {
+            int g = open ? 1 : 0;
+            Blob(Claw, x - 2, y - 3, 5, 3, x - 2 - g, y - 5, 2, 2, x + 1 + g, y - 5, 2, 2);
+        }
+
+        public void Draw(DrawingContext ctx, double scale, Mood mood, Outfit outfit, int f, int lookX, int lookY)
+        {
+            dc = ctx; s = scale;
+            int dy = 0, w = 16, h = 19; // lift, half-width, height
+            switch (mood)
+            {
+                case Mood.Done:
+                    int k = f % 8;
+                    dy = new int[] { 0, -3, -6, -7, -6, -3, 0, 0 }[k]; w += new int[] { 0, -1, -1, 0, 0, -1, 1, 2 }[k]; h += new int[] { 0, 2, 1, 0, 0, 2, -2, -4 }[k]; break;
+                case Mood.Poke: case Mood.NeedsYou: k = f % 6; w += k < 2 ? 1 : k < 4 ? -1 : 0; h += k < 2 ? -2 : k < 4 ? 1 : 0; break;
+                case Mood.Drag: dy = -4; w = 14; h = 22 + f / 2 % 2; break;
+                case Mood.Sleep: w = f % 24 < 12 ? 18 : 17; h = f % 24 < 12 ? 14 : 15; break;
+                case Mood.Walk: dy = f % 4 < 2 ? -1 : 0; h += f % 4 < 2 ? 1 : -1; break;
+                case Mood.Typing: h -= f % 2; break;
+                case Mood.Hammer: if (f % 6 >= 4) { w++; h -= 2; } break;
+                default: if (f % 16 >= 8) h--; break;
+            }
+            int foot = Ground - 2 + dy, top = foot - h;
+
+            int shadow = 14 + dy / 2;
+            R("#28000000", CX - shadow, Ground, shadow * 2, 2);
+            Buddy(outfit, f);
+            Feet(mood, foot, f);
+
+            int[] l, r; Hands(mood, f, dy, out l, out r);
+            Arm(CX - w + 2, foot - 7, l[0], l[1] - 2); Arm(CX + w - 3, foot - 7, r[0], r[1] - 2);
+            Body(top, w, h);
+            if (outfit == Outfit.Snowman) Scarf(foot - 5, w);
+            Face(mood, top, h, f, lookX, lookY);
+            Hat(outfit, top + 1, f);
+
+            if (mood == Mood.Typing) Laptop(f);
+            if (mood == Mood.Hammer) Hammer(l[0], l[1], f);
+            if (mood == Mood.Search) Lens(l[0], l[1]);
+            BigClaw(l[0], l[1], l[2] == 1); SmallClaw(r[0], r[1], r[2] == 1);
+            Effects(mood, outfit, f);
+        }
+
+        /// Hand positions: wrist x, wrist y, open. The left hand is the big claw.
+        void Hands(Mood m, int f, int dy, out int[] l, out int[] r)
+        {
+            l = new int[] { CX - 19, 46 + dy, 0 }; r = new int[] { CX + 17, 45 + dy, 0 };
+            switch (m)
+            {
+                case Mood.Idle: if (f % 60 < 6) l[2] = f / 2 % 2; if (f % 60 > 30 && f % 60 < 36) r[2] = f / 2 % 2; break;
+                case Mood.Sleep: l[1] = 49; r[1] = 49; r[0]++; break;
+                case Mood.Thinking: l = new int[] { CX - 11, f % 8 < 4 ? 50 : 51, 0 }; break;
+                case Mood.Typing: l = new int[] { CX - 16, f % 2 == 0 ? 47 : 50, 0 }; r = new int[] { CX + 13, f % 2 == 0 ? 50 : 47, 0 }; break;
+                case Mood.Hammer: l[1] = new int[] { 40, 37, 35, 37, 46, 46 }[f % 6]; break;
+                case Mood.Search: l = new int[] { CX - 20 + new int[] { 0, 1, 2, 3, 3, 2, 1, 0 }[f / 2 % 8], 42, 0 }; break;
+                case Mood.NeedsYou: l = new int[] { CX - 20 + (f % 4 < 2 ? 0 : 2), 30, f / 2 % 2 }; break;
+                case Mood.Poke: l[1] = 39; r[1] = 38; l[2] = r[2] = f / 2 % 2; break;
+                case Mood.Done: l[1] = 32 + dy; r[1] = 32 + dy; l[2] = r[2] = f / 2 % 2; break;
+                case Mood.Drag: l[1] = 32 + f % 2; r[1] = 32 + f % 2; l[2] = r[2] = 1; break;
+                case Mood.Walk: l[2] = f / 2 % 2; r[2] = 1 - l[2]; break;
+            }
+        }
+
+        void Feet(Mood m, int foot, int f)
+        {
+            int[] xs = { CX - 11, CX - 6, CX + 3, CX + 8 };
+            for (int i = 0; i < 4; i++)
+            {
+                int len = m == Mood.Drag ? 4 + (f + i) % 2 : m == Mood.Sleep ? 1 : 2;
+                if (m == Mood.Walk && (f / 2 + i) % 2 == 0) len = 1;
+                Blob(Claw, xs[i], foot - 2, 3, 2 + len);
+            }
+        }
+
+        /// A rounded dumpling: superellipse, slightly flatter at the bottom.
+        void Body(int top, int w, int h)
+        {
+            for (int i = 0; i < h; i++)
+            {
+                double t = (i + 0.5) / h * 2 - 1, p = t < 0 ? 2.2 : 3.4;
+                int hw = (int)Math.Round(w * Math.Pow(1 - Math.Pow(Math.Abs(t), p), 1 / p));
+                R(Skin, CX - hw, top + i, hw * 2, 1);
+            }
+        }
+
+        void Face(Mood m, int top, int h, int f, int lx, int ly)
+        {
+            if (m == Mood.Typing) { lx = f / 6 % 3 - 1; ly = 1; }
+            if (m == Mood.Thinking) { lx = 1; ly = -1; }
+            if (m == Mood.Search || m == Mood.Hammer) { lx = -1; ly = 0; }
+            int y = top + h * 2 / 5 + ly;
+            bool shut = m == Mood.Sleep || (f % 37 < 2 && m != Mood.Drag), happy = m == Mood.Done || m == Mood.Poke;
+            foreach (int x in new int[] { CX - 7 + lx, CX + 5 + lx })
+            {
+                if (happy) { R(Ink, x - 1, y + 1, 1, 1); R(Ink, x, y, 2, 1); R(Ink, x + 2, y + 1, 1, 1); }
+                else if (shut) R(Ink, x - 1, y + 2, 4, 1);
+                else R(Ink, x, y, 2, 3);
+            }
+            R(Blush, CX - 11 + lx, y + 4, 3, 2); R(Blush, CX + 8 + lx, y + 4, 3, 2);
+            if (happy) { R(Ink, CX - 2 + lx, y + 3, 4, 1); R(Ink, CX - 1 + lx, y + 4, 2, 1); }
+            else if (m == Mood.Drag || m == Mood.NeedsYou) R(Ink, CX - 1 + lx, y + 3, 2, 2);
+            else R(Ink, CX - 1 + lx, y + 3, 2, 1);
+        }
+
+        void Scarf(int y, int w)
+        {
+            R("#D93A3F", CX - w + 1, y, w * 2 - 2, 3); R("#D93A3F", CX + 6, y + 3, 4, 4);
+            for (int x = CX - w + 3; x < CX + w - 3; x += 6) R("#FFFFFF", x, y, 2, 3);
+            R("#FFFFFF", CX + 6, y + 5, 4, 1);
+        }
+
+        void Laptop(int f)
+        {
+            Blob("#8E9BB5", CX - 9, 41, 18, 9); Blob("#6C7892", CX - 11, 50, 22, 2);
+            R("#FFFFFF", CX - 1, 44, 2, 1); R("#FFFFFF", CX - 2, 45, 4, 2);
+            string[] c = { "#6CC9B8", "#F6BE45", "#EC7896" };
+            for (int i = 0; i < 3; i++) { int t = (f + i * 5) % 15; if (t < 12) R(c[i], CX - 18 + i * 17 + i % 2, 30 - t, 2 + i % 2, 1); }
+        }
+
+        void Hammer(int x, int y, int f)
+        {
+            Blob("#7C8A94", 1, 46, 12, 3, 4, 49, 6, 3);
+            if (f % 6 >= 4) { Blob("#A9713F", x - 9, y - 6, 8, 2); Blob("#56626C", x - 12, y - 8, 5, 8); }
+            else { Blob("#A9713F", x, y - 15, 2, 8); Blob("#56626C", x - 4, y - 19, 10, 5); }
+            if (f % 6 == 4) foreach (int[] p in new int[][] { new int[] { 0, 35 }, new int[] { 5, 32 }, new int[] { 9, 34 } }) R("#FFC21F", p[0], p[1], 2, 2);
+        }
+
+        void Lens(int x, int y)
+        {
+            Blob("#A9713F", x, y - 12, 2, 5);
+            int cx = x + 1, cy = y - 17;
+            Blob("#56626C", cx - 4, cy - 5, 8, 11, cx - 5, cy - 4, 10, 9);
+            Blob("#BFEAFA", cx - 3, cy - 3, 6, 7, cx - 4, cy - 2, 8, 5); Blob("#FFFFFF", cx - 2, cy - 2, 2, 1, cx - 3, cy - 1, 1, 2);
+        }
+
+        void Hat(Outfit o, int top, int f)
+        {
+            int y = top;
+            switch (o)
+            {
+                case Outfit.Christmas:
+                    Blob("#D93A3F", CX - 5, y - 4, 10, 3, CX - 4, y - 7, 8, 3, CX - 3, y - 9, 6, 2, CX - 1, y - 11, 4, 2);
+                    Blob("#EEF4FA", CX - 6, y - 2, 12, 3); Blob("#EEF4FA", CX + 1, y - 14, 3, 3); break;
+                case Outfit.Snowman:
+                    Blob("#5C7FD6", CX - 5, y - 4, 10, 4, CX - 4, y - 6, 8, 2); Blob("#DCE6FF", CX - 6, y - 1, 12, 2); Blob("#EEF4FA", CX - 2, y - 9, 4, 3);
+                    break;
+                case Outfit.NewYear:
+                    Blob("#C8202B", CX - 5, y - 4, 10, 4, CX - 3, y - 6, 6, 2); Blob("#FFD84D", CX - 1, y - 8, 2, 2); R("#FFD84D", CX - 5, y - 1, 10, 1); R("#FFD84D", CX - 1, y - 4, 2, 2); break;
+                case Outfit.Raya:
+                    Blob("#26352F", CX - 5, y - 6, 10, 6); R("#3C5148", CX - 5, y - 6, 10, 1); R("#E8C04A", CX - 5, y - 1, 10, 1); break;
+                case Outfit.Deepavali:
+                    for (int i = 0; i < 6; i++) Blob(i % 2 == 0 ? "#FF9A1F" : "#FFD23E", CX - 9 + i * 3, y - (i == 0 || i == 5 ? 0 : i == 1 || i == 4 ? 1 : 2), 3, 3); break;
+                case Outfit.Merdeka:
+                    Blob("#22419A", CX - 6, y - 3, 12, 3); R("#FFFFFF", CX - 6, y - 1, 12, 1); R("#FFD23E", CX - 1, y - 3, 2, 2);
+                    Blob("#D93A3F", CX - 4, y - 6, 8, 2); break;
+                case Outfit.Halloween:
+                    Blob("#5B3A8C", CX - 4, y - 5, 8, 4, CX - 3, y - 8, 6, 3, CX - 1, y - 11, 4, 3, CX + 2, y - 12, 3, 2); Blob("#5B3A8C", CX - 6, y - 1, 12, 2); R("#FF9A1F", CX - 4, y - 2, 8, 1); break;
+                case Outfit.Birthday:
+                    Blob("#FF7FA8", CX - 4, y - 3, 8, 3, CX - 3, y - 6, 6, 3, CX - 2, y - 9, 4, 3); Blob("#FFD84D", CX - 1, y - 12, 2, 2);
+                    R("#FFFFFF", CX - 3, y - 2, 2, 1); R("#7FDCCF", CX + 1, y - 4, 2, 1); R("#FFFFFF", CX - 1, y - 7, 2, 1); break;
+            }
+        }
+
+        void Buddy(Outfit o, int f)
+        {
+            const int X = 60; bool a = f % 10 < 5;
+            switch (o)
+            {
+                case Outfit.Christmas:
+                    Blob("#8A5A33", X - 1, 48, 3, 3); Blob("#2E8B57", X - 6, 44, 13, 4, X - 4, 40, 9, 4, X - 3, 36, 7, 4, X - 1, 33, 3, 3);
+                    Blob("#FFD84D", X - 1, 30, 3, 2);
+                    R(a ? "#FFD84D" : "#FF6B6B", X - 4, 45, 2, 2); R(a ? "#FF6B6B" : "#8FD3FF", X + 3, 45, 2, 2); R(a ? "#8FD3FF" : "#FFD84D", X, 41, 2, 2); R(a ? "#FF6B6B" : "#FFD84D", X - 2, 37, 2, 2); break;
+                case Outfit.Snowman:
+                    Blob("#DCE9F7", X - 5, 43, 11, 7, X - 4, 42, 9, 9); Blob("#DCE9F7", X - 4, 34, 9, 6, X - 3, 33, 7, 8);
+                    Blob("#2E3A46", X - 5, 32, 11, 1, X - 3, 27, 7, 5); R("#D93A3F", X - 3, 30, 7, 1);
+                    R(Ink, X - 2, 35, 1, 2); R(Ink, X + 2, 35, 1, 2); R("#FF8A2B", X - 3, 37, 4, 1);
+                    R("#5C7FD6", X - 4, 40, 9, 2); R(Ink, X, 44, 1, 1); R(Ink, X, 47, 1, 1); break;
+                case Outfit.NewYear:
+                    { int w = a ? 0 : 1; R(Ink, X + w, 22, 1, 6); Blob("#E0303A", X - 5 + w, 31, 11, 6, X - 4 + w, 29, 9, 10); Blob("#FFD84D", X - 2 + w, 27, 5, 1, X - 2 + w, 40, 5, 1);
+                      R("#FF7A6B", X - 2 + w, 29, 1, 10); R("#B01822", X + 2 + w, 29, 1, 10); R("#FFD84D", X + w, 42, 1, 6); } break;
+                case Outfit.Raya:
+                    { int w = a ? 0 : 1; R("#C9D77E", X + w, 24, 1, 6);
+                      for (int i = 0; i < 13; i++) { int h = i < 7 ? i : 12 - i; R(Ink, X - h - 1 + w, 30 + i, h * 2 + 3, 1); }
+                      for (int i = 1; i < 12; i++) { int h = (i < 7 ? i : 12 - i) - 1; for (int k = -h; k <= h; k++) R(((k + i + 40) / 2 + (i - k + 40) / 2) % 2 == 0 ? "#6DBB45" : "#C5E07A", X + k + w, 30 + i, 1, 1); }
+                      R("#6DBB45", X - 1 + w, 43, 1, 5); R("#C5E07A", X + 1 + w, 43, 1, 6); } break;
+                case Outfit.Deepavali:
+                    Blob("#B8552B", X - 6, 45, 13, 2, X - 4, 47, 9, 2, X - 2, 49, 5, 1); R("#FFD23E", X - 5, 46, 2, 1); R("#FFD23E", X, 46, 2, 1); R("#FFD23E", X + 4, 46, 2, 1);
+                    R("#38FFC83D", X - 3, 34, 7, 11); R("#38FFC83D", X - 4, 36, 9, 7); { int h = f % 3; R("#FF8A2B", X - 1, 39 - h, 3, 5 + h); R("#FFE66D", X, 41 - h, 1, 3 + h); } break;
+                case Outfit.Merdeka:
+                    R("#8A5A33", X - 7, 24, 1, 27);
+                    for (int i = 0; i < 10; i++) R(i % 2 == 0 ? "#D93A3F" : "#FFFFFF", X - 6 + (a ? 0 : i % 4 / 2), 24 + i, 12, 1);
+                    R("#22419A", X - 6, 24, 7, 6); R("#FFD23E", X - 5, 25, 1, 4); R("#FFD23E", X - 4, 25, 1, 1); R("#FFD23E", X - 4, 28, 1, 1); R("#FFD23E", X - 2, 26, 2, 2); break;
+                case Outfit.Halloween:
+                    Blob("#5C8A3A", X, 38, 2, 3); Blob("#F07F22", X - 6, 42, 13, 7, X - 5, 41, 11, 9); R("#C9601A", X - 3, 41, 1, 9); R("#C9601A", X + 3, 41, 1, 9);
+                    { string g = a ? "#FFE66D" : "#FFC83D"; R(g, X - 4, 43, 2, 2); R(g, X + 3, 43, 2, 2); R(g, X - 3, 47, 7, 1); R(g, X - 1, 48, 1, 1); R(g, X + 2, 48, 1, 1); } break;
+                case Outfit.Birthday:
+                    Blob("#FFE3B8", X - 6, 44, 13, 6); Blob("#FF7FA8", X - 6, 42, 13, 3); R("#FF7FA8", X - 4, 45, 2, 1); R("#FF7FA8", X + 2, 45, 2, 2);
+                    Blob("#8FD3FF", X, 37, 1, 4); R(a ? "#FF8A2B" : "#FFD84D", X, 33, 1, 3); break;
+            }
+        }
+
+        /// Dark bubble, so it reads on light and dark wallpapers without an outline.
+        void Bubble(string c, int x, int y, int w, int h) { Blob(c, x, y + 1, w, h - 2, x + 1, y, w - 2, h); }
+
+        void Effects(Mood m, Outfit o, int f)
+        {
+            if (o == Outfit.Snowman || o == Outfit.Christmas)
+                for (int i = 0; i < 7; i++) { int y = (f / 2 + i * 17) % 50; R("#BBD9F2", (i * 29 + 5 + (y / 6) % 2) % W, y, i % 3 == 0 ? 2 : 1, i % 3 == 0 ? 2 : 1); }
+            if (m == Mood.Thinking)
+            {
+                Bubble(Ink, 40, 6, 17, 9); R(Ink, 41, 17, 3, 3); R(Ink, 39, 22, 2, 2);
+                for (int i = 0; i < 3; i++) R(f / 3 % 4 > i ? Skin : "#7A5648", 43 + i * 4, 9, 3, 3);
+            }
+            if (m == Mood.NeedsYou) { Bubble("#E5484D", 42, 5, 9, 12); R("#E5484D", 43, 17, 2, 2); R("#FFFFFF", 45, 7, 3, 5); R("#FFFFFF", 45, 13, 3, 2); }
+            if (m == Mood.Sleep)
+                for (int i = 0; i < 3; i++)
+                {
+                    int t = (f / 2 + i * 7) % 21, x = 44 + t / 3, y = 29 - t, z = 3 + i % 2;
+                    R("#8C7BC8", x, y, z, 1); for (int k = 1; k < z - 1; k++) R("#8C7BC8", x + z - 1 - k, y + k, 1, 1); R("#8C7BC8", x, y + z - 1, z, 1);
+                }
+            if (m == Mood.Done)
+            {
+                string[] c = { "#FF6B6B", "#FFC83D", "#6CC9B8", "#6FB9F0", "#B58CF0" };
+                for (int i = 0; i < 16; i++) R(c[i % 5], (i * 23 + 5 + f / 3 % 2) % W, (i * 13 + f * 2) % 46, 2, i % 2 + 1);
+            }
+            if (m == Mood.Poke)
+                foreach (int x in new int[] { 18, 41 }) { int y = 18 - f % 10; Blob("#E5484D", x, y, 2, 2, x + 3, y, 2, 2, x, y + 1, 5, 2, x + 1, y + 3, 3, 1, x + 2, y + 4, 1, 1); }
+        }
+
+        /// Outfit for a date. Lunar festivals need real dates, listed here through 2028.
+        public static Outfit ForDate(DateTime d)
+        {
+            int md = d.Month * 100 + d.Day;
+            if (Near(d, 7, 3, new DateTime(2027, 2, 6), new DateTime(2028, 1, 26))) return Outfit.NewYear;
+            if (Near(d, 3, 10, new DateTime(2027, 3, 10), new DateTime(2028, 2, 27))) return Outfit.Raya;
+            if (Near(d, 5, 2, new DateTime(2027, 10, 28), new DateTime(2028, 10, 17))) return Outfit.Deepavali;
+            if (md >= 1210 && md <= 1226) return Outfit.Christmas;
+            if (md >= 1227 || md <= 105) return Outfit.Snowman;
+            if (md >= 825 && md <= 916) return Outfit.Merdeka;
+            if (md >= 1024 && md <= 1031) return Outfit.Halloween;
+            return Outfit.None;
+        }
+        static bool Near(DateTime d, int before, int after, params DateTime[] days)
+        {
+            foreach (DateTime x in days) if (d.Date >= x.AddDays(-before) && d.Date <= x.AddDays(after)) return true;
+            return false;
+        }
+    }
+}

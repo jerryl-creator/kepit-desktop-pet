@@ -1,0 +1,180 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace Kepit
+{
+    public enum Mood { Idle, Sleep, Thinking, Typing, Hammer, Search, NeedsYou, Done, Drag, Poke, Walk }
+
+    /// Read-only watcher over Claude Code's local session logs. Only the event kind,
+    /// tool name and time are used; nothing is stored or sent anywhere.
+    public class Monitor
+    {
+        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue; public bool Side; }
+
+        readonly string root;
+        readonly Dictionary<string, Track> tracks = new Dictionary<string, Track>();
+        readonly object gate = new object();
+        Mood mood = Mood.Idle;
+        DateTime lastActivity = DateTime.UtcNow;
+        Thread thread;
+
+        public Monitor(string root) { this.root = root; }
+
+        public static string DefaultRoot()
+        {
+            string cfg = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+            if (string.IsNullOrEmpty(cfg))
+                cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+            return Path.Combine(cfg, "projects");
+        }
+
+        public Mood Current { get { lock (gate) return mood; } }
+
+        public void Start()
+        {
+            thread = new Thread(delegate()
+            {
+                while (true)
+                {
+                    try { Scan(DateTime.UtcNow); } catch (Exception) { /* a log vanished or is locked: retry next pass */ }
+                    Thread.Sleep(1000);
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        public Mood Scan(DateTime now)
+        {
+            if (Directory.Exists(root))
+            {
+                foreach (FileInfo fi in new DirectoryInfo(root).EnumerateFiles("*.jsonl", SearchOption.AllDirectories))
+                {
+                    if (now - fi.LastWriteTimeUtc > TimeSpan.FromMinutes(40)) { tracks.Remove(fi.FullName); continue; }
+                    Track t;
+                    if (!tracks.TryGetValue(fi.FullName, out t)) { t = new Track(); tracks[fi.FullName] = t; }
+                    if (t.Length == fi.Length) continue;
+                    try { ReadTail(fi, t); t.Length = fi.Length; } catch (IOException) { }
+                }
+            }
+
+            Mood best = Mood.Idle; int bestRank = 0; DateTime bestAt = DateTime.MinValue, newest = DateTime.MinValue;
+            foreach (Track t in tracks.Values)
+            {
+                if (t.At > newest) newest = t.At;
+                Mood m = Effective(t, now);
+                int rank = m == Mood.NeedsYou ? 3 : m == Mood.Idle ? 0 : m == Mood.Done ? 1 : 2;
+                if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; }
+            }
+            lock (gate)
+            {
+                if (newest > lastActivity) lastActivity = newest;
+                if (best != Mood.Idle) lastActivity = now;
+                mood = best == Mood.Idle && now - lastActivity > TimeSpan.FromMinutes(5) ? Mood.Sleep : best;
+                return mood;
+            }
+        }
+
+        static Mood Effective(Track t, DateTime now)
+        {
+            double age = (now - t.At).TotalSeconds;
+            switch (t.Mood)
+            {
+                case Mood.Done: return !t.Side && age < 10 ? Mood.Done : Mood.Idle;
+                case Mood.NeedsYou: return age < 1800 ? Mood.NeedsYou : Mood.Idle;
+                case Mood.Thinking: return age < 300 ? Mood.Thinking : Mood.Idle;
+                // File edits are near-instant, so a long-pending one is most likely an approval prompt.
+                case Mood.Typing: return age < 25 ? Mood.Typing : age < 1800 ? Mood.NeedsYou : Mood.Idle;
+                case Mood.Hammer:
+                case Mood.Search: return age < 900 ? t.Mood : Mood.Idle;
+            }
+            return Mood.Idle;
+        }
+
+        static void ReadTail(FileInfo fi, Track t)
+        {
+            foreach (int size in new int[] { 128 * 1024, 4 * 1024 * 1024 })
+            {
+                string text; bool whole;
+                using (FileStream fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long start = Math.Max(0, fs.Length - size);
+                    whole = start == 0;
+                    fs.Seek(start, SeekOrigin.Begin);
+                    byte[] buf = new byte[fs.Length - start];
+                    int n = 0, r;
+                    while (n < buf.Length && (r = fs.Read(buf, n, buf.Length - n)) > 0) n += r;
+                    text = Encoding.UTF8.GetString(buf, 0, n);
+                }
+                string[] lines = text.Split('\n');
+                for (int i = lines.Length - 1; i >= (whole ? 0 : 1); i--)
+                    if (Classify(lines[i], t)) { if (fi.FullName.Contains("\\subagents\\")) t.Side = true; return; }
+                if (whole) return;
+            }
+        }
+
+        static object Get(IDictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
+
+        static bool Classify(string line, Track t)
+        {
+            if (line.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) < 0 &&
+                line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) < 0) return false;
+            IDictionary<string, object> o;
+            try
+            {
+                JavaScriptSerializer js = new JavaScriptSerializer(); js.MaxJsonLength = int.MaxValue;
+                o = js.DeserializeObject(line) as IDictionary<string, object>;
+            }
+            catch (Exception) { return false; } // half-written line
+            string type = Get(o, "type") as string;
+            if (type != "assistant" && type != "user") return false;
+            if (true.Equals(Get(o, "isMeta"))) return false;
+            DateTime at;
+            if (!DateTime.TryParse(Get(o, "timestamp") as string, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out at)) return false;
+
+            IDictionary<string, object> msg = Get(o, "message") as IDictionary<string, object>;
+            object content = Get(msg, "content");
+            string kind = "text", name = "", body = content as string ?? "";
+            IEnumerable blocks = content as object[];
+            if (blocks != null)
+                foreach (object b in blocks)
+                {
+                    IDictionary<string, object> d = b as IDictionary<string, object>;
+                    kind = Get(d, "type") as string ?? "";
+                    if (kind == "tool_use") name = Get(d, "name") as string ?? "";
+                    if (kind == "text") body = Get(d, "text") as string ?? "";
+                }
+
+            Mood m;
+            if (type == "user")
+                m = body.StartsWith("[Request interrupted") || body.StartsWith("<local-command") || body.StartsWith("<command-") ? Mood.Idle : Mood.Thinking;
+            else if (kind == "tool_use") m = ForTool(name);
+            else if (kind == "text")
+            {
+                string stop = Get(msg, "stop_reason") as string;
+                m = stop == null || stop == "tool_use" ? Mood.Thinking : Mood.Done;
+            }
+            else m = Mood.Thinking;
+            t.Mood = m; t.At = at; t.Side = true.Equals(Get(o, "isSidechain"));
+            return true;
+        }
+
+        static Mood ForTool(string n)
+        {
+            switch (n)
+            {
+                case "AskUserQuestion": case "ExitPlanMode": return Mood.NeedsYou;
+                case "Edit": case "Write": case "NotebookEdit": case "MultiEdit": return Mood.Typing;
+                case "Read": case "Grep": case "Glob": case "WebSearch": case "WebFetch": case "ToolSearch": return Mood.Search;
+            }
+            string l = n.ToLowerInvariant();
+            if (l.Contains("search") || l.Contains("read") || l.Contains("list") || l.Contains("fetch")) return Mood.Search;
+            return Mood.Hammer;
+        }
+    }
+}
