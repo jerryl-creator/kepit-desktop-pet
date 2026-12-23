@@ -2,7 +2,7 @@
 
 ![How Kepit came to be: from a rejected first crab to a mango mochi](promo/kepit-promo.gif)
 
-A small, squishy mochi crab that lives on your Windows desktop and reacts to Claude Code and Claude chat.
+A small, squishy mochi crab that lives on your Windows desktop and reacts to Claude Code.
 ![Every Kepit pose and outfit](preview.png)
 
 ## Get it
@@ -37,12 +37,7 @@ It reads the end of the session logs in `%USERPROFILE%\.claude\projects` once a 
 It uses only the event type, tool name and time, never sends anything, and never writes there.
 That log format is internal to Claude Code, so an update could change it; the place to fix is `Monitor.cs`.
 
-Claude chat leaves no log, so for that Kepit looks for the Stop button that shows while Claude replies,
-using Windows accessibility. It checks the Claude app, and Chrome, Edge or Brave windows titled "Claude".
-It looks at button names and the page address, never your messages. Turn it off with right-click > React to Claude chat.
-
-Limits: for chat, Kepit only knows "replying" and "finished", the chat has to be the one showing,
-and it expects the English interface.
+Limits: normal Claude chats leave no local log, so only Claude Code activity shows.
 Approval prompts are not logged either: a file edit pending over 25 seconds is guessed to be one,
 but a command waiting for approval looks the same as a command running.
 

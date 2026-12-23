@@ -22,8 +22,6 @@ namespace Kepit
         Mood mood = Mood.Idle;
         DateTime lastActivity = DateTime.UtcNow;
         Thread thread;
-        /// Optional second source (Claude chat), merged with the Claude Code sessions.
-        public Func<DateTime, Mood> Chat;
 
         public Monitor(string root) { this.root = root; }
 
@@ -73,8 +71,6 @@ namespace Kepit
                 int rank = m == Mood.NeedsYou ? 3 : m == Mood.Idle ? 0 : m == Mood.Done ? 1 : 2;
                 if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; }
             }
-            Mood c = Chat == null ? Mood.Idle : Chat(now);
-            if ((c == Mood.Thinking && bestRank < 2) || (c == Mood.Done && bestRank == 0)) best = c;
             lock (gate)
             {
                 if (newest > lastActivity) lastActivity = newest;
