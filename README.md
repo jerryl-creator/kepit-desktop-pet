@@ -1,5 +1,7 @@
 # Kepit, the desktop crab
 
+![How Kepit came to be: from a rejected first crab to a mango mochi](promo/kepit-promo.gif)
+
 A small, squishy mochi crab that lives on your Windows desktop and reacts to Claude Code.
 ![Every Kepit pose and outfit](preview.png)
 
