@@ -43,3 +43,7 @@ but a command waiting for approval looks the same as a command running.
 
 Art and festival dates are in `Crab.cs` (lunar dates listed through 2028; Raya can shift by a day).
 Quit Kepit, run `build.cmd`, start it again. `Kepit.exe --sheet out.png` draws every pose.
+
+## Licence
+
+[MIT](LICENSE)
