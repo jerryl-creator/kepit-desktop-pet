@@ -4,7 +4,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
+#if CROSS
+using System.Text.Json;
+#else
 using System.Web.Script.Serialization;
+#endif
 
 namespace Kepit
 {
@@ -123,12 +127,39 @@ namespace Kepit
                 }
                 string[] lines = text.Split('\n');
                 for (int i = lines.Length - 1; i >= (whole ? 0 : 1); i--)
-                    if (Classify(lines[i], t)) { if (fi.FullName.Contains("\\subagents\\")) t.Side = true; return; }
+                    if (Classify(lines[i], t)) { if (fi.FullName.Contains(Path.DirectorySeparatorChar + "subagents" + Path.DirectorySeparatorChar)) t.Side = true; return; }
                 if (whole) return;
             }
         }
 
         static object Get(IDictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
+
+#if CROSS
+        static object Parse(string line) { using (JsonDocument d = JsonDocument.Parse(line)) return Plain(d.RootElement); }
+        static object Plain(JsonElement e)
+        {
+            switch (e.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    Dictionary<string, object> d = new Dictionary<string, object>();
+                    foreach (JsonProperty p in e.EnumerateObject()) d[p.Name] = Plain(p.Value);
+                    return d;
+                case JsonValueKind.Array:
+                    List<object> l = new List<object>(); foreach (JsonElement x in e.EnumerateArray()) l.Add(Plain(x));
+                    return l.ToArray();
+                case JsonValueKind.String: return e.GetString();
+                case JsonValueKind.True: return true;
+                case JsonValueKind.False: return false;
+            }
+            return null; // numbers are never used
+        }
+#else
+        static object Parse(string line)
+        {
+            JavaScriptSerializer js = new JavaScriptSerializer(); js.MaxJsonLength = int.MaxValue;
+            return js.DeserializeObject(line);
+        }
+#endif
 
         static bool Classify(string line, Track t)
         {
@@ -137,8 +168,7 @@ namespace Kepit
             IDictionary<string, object> o;
             try
             {
-                JavaScriptSerializer js = new JavaScriptSerializer(); js.MaxJsonLength = int.MaxValue;
-                o = js.DeserializeObject(line) as IDictionary<string, object>;
+                o = Parse(line) as IDictionary<string, object>;
             }
             catch (Exception) { return false; } // half-written line
             string type = Get(o, "type") as string;

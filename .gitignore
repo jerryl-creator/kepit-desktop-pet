@@ -1,3 +1,5 @@
 Kepit.exe
 kepit.settings.txt
 dist/
+cross/bin/
+cross/obj/

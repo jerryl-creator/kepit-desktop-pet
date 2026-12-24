@@ -2,16 +2,28 @@
 
 ![How Kepit came to be: from a rejected first crab to a mango mochi](promo/kepit-promo.gif)
 
-A small, squishy mochi crab that lives on your Windows desktop and reacts to Claude Code.
+A small, squishy mochi crab that lives on your desktop and reacts to Claude Code.
 ![Every Kepit pose and outfit](preview.png)
 
 ## Get it
 
-Unzip `Kepit-windows.zip` from the Releases page and double-click `Kepit.exe`. Nothing to install.
+**Windows 10 or 11:** unzip `Kepit-windows.zip` from the Releases page and double-click `Kepit.exe`. Nothing to install.
 The app is unsigned, so Windows SmartScreen may warn you the first time.
 
-Or build it yourself on 64-bit Windows 10 or 11: download the source and run `build.cmd`,
-which uses the C# compiler that comes with Windows.
+**macOS 14 or later (new, needs testers):** `Kepit-mac-apple-silicon.zip` is for M-series Macs, `Kepit-mac-intel.zip` for Intel ones.
+Unzip, move Kepit to Applications and open it. It isn't notarised by Apple, so the first time you'll need
+System Settings > Privacy & Security > Open Anyway.
+
+**Linux, 64-bit Intel/AMD (new, needs testers):** `tar -xzf Kepit-linux-x64.tar.gz`, then run `Kepit/Kepit`.
+It needs X11 or XWayland. A see-through background and staying on top depend on your desktop.
+
+The Mac and Linux files are on the Releases page once a release includes them.
+
+### Build it yourself
+
+- Windows: run `build.cmd`, which uses the C# compiler that comes with Windows.
+- Mac and Linux: install the .NET 10 SDK, then `dotnet publish cross -c Release -r osx-arm64 -o out`
+  (or `osx-x64`, `linux-x64`). `.github/workflows/build.yml` shows the full packaging steps.
 
 Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 
@@ -34,7 +46,7 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 
 ## How it knows
 
-It reads the end of the session logs in `%USERPROFILE%\.claude\projects` once a second.
+It reads the end of the session logs in `.claude/projects` in your home folder once a second.
 It uses only the event type, tool name and time, never sends anything, and never writes there.
 That log format is internal to Claude Code, so an update could change it; the place to fix is `Monitor.cs`.
 
@@ -45,7 +57,8 @@ but a command waiting for approval looks the same as a command running.
 ## Changing it
 
 Art and festival dates are in `Crab.cs` (lunar dates listed through 2028; Raya can shift by a day).
-Quit Kepit, run `build.cmd`, start it again. `Kepit.exe --sheet out.png` draws every pose.
+Both versions share `Crab.cs` and `Monitor.cs`; the window is `App.cs` on Windows and `cross/Program.cs` elsewhere.
+Quit Kepit, build it, start it again. `Kepit.exe --sheet out.png` draws every pose.
 
 ## Licence
 

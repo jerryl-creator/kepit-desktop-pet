@@ -1,7 +1,12 @@
 using System;
 using System.Collections.Generic;
+#if CROSS
+using Avalonia;
+using Avalonia.Media;
+#else
 using System.Windows;
 using System.Windows.Media;
+#endif
 
 namespace Kepit
 {
@@ -21,7 +26,11 @@ namespace Kepit
         static Brush B(string c)
         {
             Brush b;
+#if CROSS
+            if (!brushes.TryGetValue(c, out b)) { b = new SolidColorBrush(Color.Parse(c)); brushes[c] = b; }
+#else
             if (!brushes.TryGetValue(c, out b)) { b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(c)); b.Freeze(); brushes[c] = b; }
+#endif
             return b;
         }
         void R(string c, double x, double y, double w, double h) { if (w > 0 && h > 0) dc.DrawRectangle(B(c), null, new Rect(x * s, y * s, w * s, h * s)); }

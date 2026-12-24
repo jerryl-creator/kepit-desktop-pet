@@ -1,0 +1,69 @@
+name: Build
+# Builds and tests Kepit on real Windows, Linux and macOS machines. Downloads appear under Artifacts.
+on:
+  push:
+    branches: [main]
+    paths: ["*.cs", "build.cmd", "cross/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: .\build.cmd
+        shell: cmd
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick openbox picom libice6 libsm6 libfontconfig1
+      - run: dotnet publish cross -c Release -r linux-x64 -p:IncludeNativeLibrariesForSelfExtract=true -o out/Kepit
+      - name: Test on a virtual desktop
+        run: |
+          chmod +x out/Kepit/Kepit
+          xvfb-run -s "-screen 0 1280x800x24" bash -c 'openbox & picom --backend xrender & sleep 2; xsetroot -solid "#88aacc" 2>/dev/null; bash cross/test.sh "$PWD/out/Kepit/Kepit" "$PWD/test-linux"'
+      - run: cp README.md LICENSE out/Kepit/ && tar -czf Kepit-linux-x64.tar.gz -C out Kepit && ls -l Kepit-linux-x64.tar.gz out/Kepit
+      - uses: actions/upload-artifact@v4
+        with: { name: Kepit-linux-x64, path: Kepit-linux-x64.tar.gz }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: test-linux, path: test-linux }
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64, label: apple-silicon }
+          - { os: macos-15-intel, arch: x64, label: intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish cross -c Release -r osx-${{ matrix.arch }} -o out
+      - name: Make Kepit.app
+        run: |
+          mkdir -p Kepit.app/Contents/MacOS Kepit.app/Contents/Resources Kepit.iconset
+          cp -R out/ Kepit.app/Contents/MacOS/ && chmod +x Kepit.app/Contents/MacOS/Kepit
+          cp cross/mac/Info.plist Kepit.app/Contents/ && cp LICENSE Kepit.app/Contents/Resources/
+          out/Kepit --icon icon.png
+          for s in 16 32 128 256 512; do
+            sips -z $s $s icon.png --out Kepit.iconset/icon_${s}x${s}.png >/dev/null
+            sips -z $((s*2)) $((s*2)) icon.png --out Kepit.iconset/icon_${s}x${s}@2x.png >/dev/null
+          done
+          iconutil -c icns Kepit.iconset -o Kepit.app/Contents/Resources/Kepit.icns
+          codesign --force --deep --sign - Kepit.app && codesign --verify --deep --strict Kepit.app
+      - run: bash cross/test.sh "$PWD/Kepit.app/Contents/MacOS/Kepit" "$PWD/test-mac"
+      - run: ditto -c -k --keepParent Kepit.app Kepit-mac-${{ matrix.label }}.zip && ls -l *.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: "Kepit-mac-${{ matrix.label }}", path: "Kepit-mac-${{ matrix.label }}.zip" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "test-mac-${{ matrix.label }}", path: test-mac }
