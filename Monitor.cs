@@ -55,23 +55,29 @@ namespace Kepit
 
         public Mood Scan(DateTime now)
         {
+            HashSet<string> seen = new HashSet<string>();
             if (Directory.Exists(root))
             {
-                foreach (FileInfo fi in new DirectoryInfo(root).EnumerateFiles("*.jsonl", SearchOption.AllDirectories))
+                List<FileInfo> logs = new List<FileInfo>(); FindLogs(new DirectoryInfo(root), logs);
+                foreach (FileInfo fi in logs)
                 {
-                    if (now - fi.LastWriteTimeUtc > TimeSpan.FromMinutes(40)) { tracks.Remove(fi.FullName); continue; }
+                    if (now - fi.LastWriteTimeUtc > TimeSpan.FromMinutes(40)) continue;
+                    seen.Add(fi.FullName);
                     Track t;
                     if (!tracks.TryGetValue(fi.FullName, out t)) { t = new Track(); tracks[fi.FullName] = t; }
-                    if (t.Length == fi.Length) continue;
                     try
                     {
+                        if (t.Length == fi.Length) continue;
                         DateTime before = t.At;
                         ReadTail(fi, t); t.Length = fi.Length;
                         if (t.Mood == Mood.Done && !t.Side && t.At != before && (now - t.At).TotalSeconds < 10) t.Cheer = now;
                     }
                     catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
                 }
             }
+            // Forget logs that are old or deleted, so they can't hold a mood.
+            foreach (string gone in new List<string>(tracks.Keys)) if (!seen.Contains(gone)) tracks.Remove(gone);
 
             Mood best = Mood.Idle; int bestRank = 0; DateTime bestAt = DateTime.MinValue, newest = DateTime.MinValue;
             foreach (Track t in tracks.Values)
@@ -92,6 +98,18 @@ namespace Kepit
                 mood = best == Mood.Idle && now - lastActivity > TimeSpan.FromMinutes(5) ? Mood.Sleep : best;
                 return mood;
             }
+        }
+
+        /// Collects logs one folder at a time, so a folder that can't be opened doesn't hide the rest.
+        static void FindLogs(DirectoryInfo dir, List<FileInfo> found)
+        {
+            try
+            {
+                found.AddRange(dir.GetFiles("*.jsonl"));
+                foreach (DirectoryInfo d in dir.GetDirectories()) FindLogs(d, found);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         static Mood Effective(Track t, DateTime now)

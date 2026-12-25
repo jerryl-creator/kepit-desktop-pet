@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Security;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -92,6 +94,25 @@ namespace Kepit
             string q = exe.Replace("\\", "\\\\\\\\").Replace("\"", "\\\\\"").Replace("`", "\\\\`").Replace("$", "\\\\$").Replace("%", "%%");
             return "[Desktop Entry]\nType=Application\nName=Kepit\nComment=Desktop crab\nExec=\"" + q + "\"\nTerminal=false\n";
         }
+        /// The program a login entry starts, or null if it isn't one Kepit wrote. The reverse of Entry.
+        public static string Target(bool mac, string entry)
+        {
+            Match m = Regex.Match(entry, mac ? "<key>ProgramArguments</key><array><string>(.*?)</string></array>" : "^Exec=\"(.*)\"$", RegexOptions.Multiline);
+            if (!m.Success) return null;
+            if (mac) return WebUtility.HtmlDecode(m.Groups[1].Value);
+            return Regex.Replace(m.Groups[1].Value, @"\\\\\\\\|\\\\([""`$])|%%", delegate(Match x) { return x.Groups[1].Success ? x.Groups[1].Value : x.Value == "%%" ? "%" : "\\"; });
+        }
+        /// If Kepit was moved, point the login entry at this copy. An entry that still works is left alone.
+        public static void Repair()
+        {
+            try
+            {
+                if (!Supported || !On) return;
+                string exe = Target(OperatingSystem.IsMacOS(), File.ReadAllText(FilePath));
+                if (exe != null && !File.Exists(exe)) Set(true);
+            }
+            catch (Exception) { /* folder not readable or writable */ }
+        }
         public static void Set(bool on)
         {
             if (!on) { File.Delete(FilePath); return; }
@@ -121,6 +142,7 @@ namespace Kepit
             Position = new PixelPoint(cfg.Num("x", 0), cfg.Num("y", 0));
             Opened += delegate { if (firstRun || Screens.ScreenFromPoint(Middle()) == null) Home(); };
             view.PointerPressed += Down; view.PointerMoved += Move; view.PointerReleased += Up;
+            view.PointerCaptureLost += delegate { if (pressed) EndDrag(); }; // interrupted: no release event is coming
             view.PointerExited += delegate { view.LookX = view.LookY = 0; };
             monitor.Start();
             DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render); timer.Interval = TimeSpan.FromMilliseconds(110); timer.Tick += delegate { Tick(); }; timer.Start();
@@ -179,9 +201,10 @@ namespace Kepit
         void Up(object sender, PointerReleasedEventArgs e)
         {
             if (!pressed) return;
-            pressed = false; e.Pointer.Capture(null);
-            if (dragging) { dragging = false; SavePos(); } else pokeUntil = view.Frame + 14;
+            if (!dragging) pokeUntil = view.Frame + 14;
+            EndDrag(); e.Pointer.Capture(null);
         }
+        void EndDrag() { pressed = false; if (dragging) { dragging = false; SavePos(); } }
 
         static bool Run(string file, params string[] args)
         {
@@ -279,6 +302,7 @@ namespace Kepit
             Cfg = new Settings();
             FileStream one; // held open so a second copy exits
             try { one = new FileStream(Path.Combine(Cfg.Dir, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); } catch (IOException) { return; }
+            AutoStart.Repair();
             using (one) Build().StartWithClassicDesktopLifetime(new string[0]);
         }
 
