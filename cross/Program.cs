@@ -133,9 +133,12 @@ namespace Kepit
         public void Home()
         {
             Avalonia.Platform.Screen s = Screens.Primary ?? (Screens.All.Count > 0 ? Screens.All[0] : null); if (s == null) return;
-            Position = new PixelPoint(s.WorkingArea.Right - Wide - 24, s.WorkingArea.Bottom - High); SavePos();
+            MoveAndSave(new PixelPoint(s.WorkingArea.Right - Wide - 24, s.WorkingArea.Bottom - High));
         }
-        void SavePos() { cfg.Set("x", Position.X); cfg.Set("y", Position.Y); }
+        void SavePos() { SavePos(Position); }
+        void SavePos(PixelPoint p) { cfg.Set("x", p.X); cfg.Set("y", p.Y); }
+        // On X11, Position keeps its old value until the window manager confirms the move, so save the target instead.
+        void MoveAndSave(PixelPoint p) { Position = p; SavePos(p); }
 
         void Tick()
         {
@@ -197,7 +200,7 @@ namespace Kepit
             System.Threading.Tasks.Task.Run(delegate
             {
                 if (OperatingSystem.IsMacOS()) { if (!Run("open", "-a", "Claude")) Run("open", "https://claude.ai"); }
-                else if (OperatingSystem.IsLinux()) { if (!Run("gtk-launch", "claude-desktop")) Run("xdg-open", "https://claude.ai"); }
+                else if (OperatingSystem.IsLinux()) { if (!Run("gtk-launch", "com.anthropic.Claude") && !Run("gtk-launch", "claude-desktop")) Run("xdg-open", "https://claude.ai"); }
                 else try { Process.Start(new ProcessStartInfo("https://claude.ai") { UseShellExecute = true }); } catch (Exception) { /* no browser */ }
             });
         }
@@ -224,7 +227,7 @@ namespace Kepit
             for (int i = 0; i < 4; i++)
             {
                 int px = i + 2;
-                z.Items.Add(Item(sn[i], view.Px == px, delegate { int w = Wide, h = High; view.Resize(px); Position = new PixelPoint(Position.X + (w - Wide) / 2, Position.Y + h - High); cfg.Set("size", px); SavePos(); }));
+                z.Items.Add(Item(sn[i], view.Px == px, delegate { int w = Wide, h = High; view.Resize(px); cfg.Set("size", px); MoveAndSave(new PixelPoint(Position.X + (w - Wide) / 2, Position.Y + h - High)); }));
             }
             m.Items.Add(z); m.Items.Add(new Separator());
             m.Items.Add(Item("Always on top", Topmost, delegate { Topmost = !Topmost; cfg.Set("topmost", Topmost ? 1 : 0); }));
