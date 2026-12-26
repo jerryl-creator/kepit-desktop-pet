@@ -14,7 +14,7 @@ The app is unsigned, so Windows SmartScreen may warn you the first time.
 Unzip, move Kepit to Applications and open it. It isn't notarised by Apple, so the first time you'll need
 System Settings > Privacy & Security > Open Anyway.
 
-**Linux, 64-bit Intel/AMD (new, needs testers):** `tar -xzf Kepit-linux-x64.tar.gz`, then run `Kepit/Kepit`.
+**Linux, 64-bit Intel/AMD:** `tar -xzf Kepit-linux-x64.tar.gz`, then run `Kepit/Kepit`.
 It needs X11 or XWayland. A see-through background and staying on top depend on your desktop.
 
 The Mac and Linux files are on the Releases page once a release includes them.
