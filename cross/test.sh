@@ -19,6 +19,15 @@ probe bash Hammer "" "$(tool Bash 1)"
 probe search Search "" "$(tool Grep 1)"
 probe question NeedsYou "" "$(tool AskUserQuestion 5)"
 probe finished Done "" "$(finished)"
+# Compacting: the marker, a summary with an old time, then the restored context (300 KB) that buries the marker.
+packed() { echo "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"timestamp\":\"$(stamp "$1")\"}"
+  echo "{\"type\":\"user\",\"isCompactSummary\":true,\"timestamp\":\"$(stamp 9000)\",\"message\":{\"content\":\"summary\"}}"
+  echo "{\"type\":\"attachment\",\"text\":\"$(head -c 300000 /dev/zero | tr '\0' x)\"}"; }
+working() { echo "{\"type\":\"user\",\"timestamp\":\"$(stamp 20)\",\"message\":{\"content\":\"hi\"}}"; }
+probe compacted Sorting "" "$(packed 1)"
+probe compacted-mid-task Sorting "" "$(working; packed 1)"
+probe compacted-earlier Thinking "" "$(working; packed 15)"
+probe compacted-then-asks NeedsYou "" "$(packed 1; tool AskUserQuestion 0)"
 probe subagent-finished Idle "/subagents" "$(finished)"
 "$app" --sheet "$out/sheet.png" && [ -s "$out/sheet.png" ] && echo "ok   sheet" || fail "sheet"
 export KEPIT_HOME="$out/home"; rm -f "$out/smoke.txt"

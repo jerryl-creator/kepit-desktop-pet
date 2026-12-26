@@ -36,6 +36,7 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 | Running commands or other tools | Hammers |
 | Reading or searching | Magnifying glass |
 | Asking you something | Waves with a "!" |
+| Just compacted the session | Sorts papers into a neat pile (8 seconds) |
 | Finished | Jumps with confetti (10 seconds) |
 | Quiet for 5 minutes | Sleeps |
 
@@ -53,6 +54,7 @@ That log format is internal to Claude Code, so an update could change it; the pl
 Limits: normal Claude chats leave no local log, so only Claude Code activity shows.
 Approval prompts are not logged either: a file edit pending over 25 seconds is guessed to be one,
 but a command waiting for approval looks the same as a command running.
+Compacting is logged only once it is over, so the paper sorting starts then.
 
 ## Changing it
 

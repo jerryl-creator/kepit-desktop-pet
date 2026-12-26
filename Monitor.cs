@@ -12,13 +12,13 @@ using System.Web.Script.Serialization;
 
 namespace Kepit
 {
-    public enum Mood { Idle, Sleep, Thinking, Typing, Hammer, Search, NeedsYou, Done, Drag, Poke, Walk }
+    public enum Mood { Idle, Sleep, Thinking, Typing, Hammer, Search, NeedsYou, Done, Drag, Poke, Walk, Sorting }
 
     /// Read-only watcher over Claude Code's local session logs. Only the event kind,
     /// tool name and time are used; nothing is stored or sent anywhere.
     public class Monitor
     {
-        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue; public bool Side; }
+        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue, Packed = DateTime.MinValue; public bool Side; }
 
         readonly string root;
         readonly Dictionary<string, Track> tracks = new Dictionary<string, Track>();
@@ -66,7 +66,7 @@ namespace Kepit
                     try
                     {
                         DateTime before = t.At;
-                        ReadTail(fi, t); t.Length = fi.Length;
+                        FindPacked(fi, t); ReadTail(fi, t); t.Length = fi.Length;
                         if (t.Mood == Mood.Done && !t.Side && t.At != before && (now - t.At).TotalSeconds < 10) t.Cheer = now;
                     }
                     catch (IOException) { }
@@ -81,6 +81,10 @@ namespace Kepit
                 int rank = m == Mood.NeedsYou ? 3 : m == Mood.Idle ? 0 : m == Mood.Done ? 1 : 2;
                 if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; }
             }
+            // Claude Code logs compacting only once it is over, so sort papers for 8 seconds from then.
+            if (bestRank < 3)
+                foreach (Track t in tracks.Values)
+                    if ((now - t.Packed).TotalSeconds < 8) { best = Mood.Sorting; bestRank = 2; }
             // One session finished while another works: celebrate for 3 seconds, then back to work.
             if (bestRank == 2)
                 foreach (Track t in tracks.Values)
@@ -110,21 +114,47 @@ namespace Kepit
             return Mood.Idle;
         }
 
+        static string Tail(FileInfo fi, long size, out bool whole)
+        {
+            using (FileStream fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                long start = Math.Max(0, fs.Length - size);
+                whole = start == 0;
+                fs.Seek(start, SeekOrigin.Begin);
+                byte[] buf = new byte[fs.Length - start];
+                int n = 0, r;
+                while (n < buf.Length && (r = fs.Read(buf, n, buf.Length - n)) > 0) n += r;
+                return Encoding.UTF8.GetString(buf, 0, n);
+            }
+        }
+
+        /// The compacting marker is followed by a few hundred KB of restored context, so ReadTail never reaches it.
+        /// Look through what was added since the last pass, plus a little overlap for a half-written line.
+        static void FindPacked(FileInfo fi, Track t)
+        {
+            const string mark = "\"compact_boundary\"";
+            long added = t.Length < 0 || fi.Length < t.Length ? 1024 * 1024 : fi.Length - t.Length + 8192;
+            bool whole; string text = Tail(fi, Math.Min(added, 4 * 1024 * 1024), out whole);
+            if (text.IndexOf(mark, StringComparison.Ordinal) < 0) return;
+            foreach (string line in text.Split('\n'))
+            {
+                if (line.IndexOf(mark, StringComparison.Ordinal) < 0) continue;
+                IDictionary<string, object> o; DateTime at;
+                try { o = Parse(line) as IDictionary<string, object>; } catch (Exception) { continue; }
+                if (Get(o, "type") as string == "system" && Get(o, "subtype") as string == "compact_boundary" && When(o, out at) && at > t.Packed) t.Packed = at;
+            }
+        }
+
+        static bool When(IDictionary<string, object> o, out DateTime at)
+        {
+            return DateTime.TryParse(Get(o, "timestamp") as string, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out at);
+        }
+
         static void ReadTail(FileInfo fi, Track t)
         {
             foreach (int size in new int[] { 128 * 1024, 4 * 1024 * 1024 })
             {
-                string text; bool whole;
-                using (FileStream fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    long start = Math.Max(0, fs.Length - size);
-                    whole = start == 0;
-                    fs.Seek(start, SeekOrigin.Begin);
-                    byte[] buf = new byte[fs.Length - start];
-                    int n = 0, r;
-                    while (n < buf.Length && (r = fs.Read(buf, n, buf.Length - n)) > 0) n += r;
-                    text = Encoding.UTF8.GetString(buf, 0, n);
-                }
+                bool whole; string text = Tail(fi, size, out whole);
                 string[] lines = text.Split('\n');
                 for (int i = lines.Length - 1; i >= (whole ? 0 : 1); i--)
                     if (Classify(lines[i], t)) { if (fi.FullName.Contains(Path.DirectorySeparatorChar + "subagents" + Path.DirectorySeparatorChar)) t.Side = true; return; }
@@ -173,9 +203,9 @@ namespace Kepit
             catch (Exception) { return false; } // half-written line
             string type = Get(o, "type") as string;
             if (type != "assistant" && type != "user") return false;
-            if (true.Equals(Get(o, "isMeta"))) return false;
+            if (true.Equals(Get(o, "isMeta")) || true.Equals(Get(o, "isCompactSummary"))) return false; // not typed by anyone
             DateTime at;
-            if (!DateTime.TryParse(Get(o, "timestamp") as string, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out at)) return false;
+            if (!When(o, out at)) return false;
 
             IDictionary<string, object> msg = Get(o, "message") as IDictionary<string, object>;
             object content = Get(msg, "content");

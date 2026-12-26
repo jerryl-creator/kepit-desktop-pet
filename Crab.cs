@@ -88,6 +88,7 @@ namespace Kepit
             if (mood == Mood.Typing) Laptop(f);
             if (mood == Mood.Hammer) Hammer(l[0], l[1], f);
             if (mood == Mood.Search) Lens(l[0], l[1]);
+            if (mood == Mood.Sorting) Papers(f);
             BigClaw(l[0], l[1], l[2] == 1); SmallClaw(r[0], r[1], r[2] == 1);
             Effects(mood, outfit, f);
         }
@@ -109,6 +110,10 @@ namespace Kepit
                 case Mood.Done: l[1] = 32 + dy; r[1] = 32 + dy; l[2] = r[2] = f / 2 % 2; break;
                 case Mood.Drag: l[1] = 32 + f % 2; r[1] = 32 + f % 2; l[2] = r[2] = 1; break;
                 case Mood.Walk: l[2] = f / 2 % 2; r[2] = 1 - l[2]; break;
+                case Mood.Sorting:
+                    { int k = f % 40, t = k % 8, n = k / 8; // four tosses, then pat the pile straight
+                      if (n < 4) { l = new int[] { CX - 20, 46 - new int[] { 0, 6, 9, 6, 3, 0, 0, 0 }[t], t > 0 && t < 4 ? 1 : 0 }; r = new int[] { CX + 19, 45 - n * 2 - (t > 4 ? 4 : 0), t > 4 ? 1 : 0 }; }
+                      else { l = new int[] { CX - 19, 46, 0 }; r = new int[] { CX + 19, t % 4 < 2 ? 34 : 38, 0 }; } } break;
             }
         }
 
@@ -139,6 +144,7 @@ namespace Kepit
             if (m == Mood.Typing) { lx = f / 6 % 3 - 1; ly = 1; }
             if (m == Mood.Thinking) { lx = 1; ly = -1; }
             if (m == Mood.Search || m == Mood.Hammer) { lx = -1; ly = 0; }
+            if (m == Mood.Sorting) { int k = f % 40, t = k % 8; lx = k >= 32 || t > 4 ? 1 : t < 3 ? -1 : 0; ly = k < 32 && t > 1 && t < 6 ? -1 : 0; } // watch the sheet
             int y = top + h * 2 / 5 + ly;
             bool shut = m == Mood.Sleep || (f % 37 < 2 && m != Mood.Drag), happy = m == Mood.Done || m == Mood.Poke;
             foreach (int x in new int[] { CX - 7 + lx, CX + 5 + lx })
@@ -183,6 +189,23 @@ namespace Kepit
             Blob("#56626C", cx - 4, cy - 5, 8, 11, cx - 5, cy - 4, 10, 9);
             Blob("#BFEAFA", cx - 3, cy - 3, 6, 7, cx - 4, cy - 2, 8, 5); Blob("#FFFFFF", cx - 2, cy - 2, 2, 1, cx - 3, cy - 1, 1, 2);
         }
+
+        /// Compacting: a messy pile on the left is tossed over, sheet by sheet, into a neat one on the right.
+        void Papers(int f)
+        {
+            int k = f % 40, t = k % 8, n = Math.Min(4, k / 8);
+            string[] tab = { "#6CC9B8", "#6FB9F0", "#F6BE45", "#EC7896", "#B58CF0" };
+            for (int i = 0; i < 5 - n - (n < 4 && t > 0 ? 1 : 0); i++) Sheet(4 + new int[] { 0, 2, -2, 1, -1 }[i], 48 - i * 2, tab[4 - i]);
+            for (int i = 0; i <= n; i++) Sheet(CX + 13, 48 - i * 2, tab[i == 0 ? 4 : i - 1]);
+            if (n < 4 && t > 0)
+            {
+                int x = 6 + t * 5, y = new int[] { 40, 26, 13, 6, 4, 8, 18, 31 }[t], lean = t < 4 ? -1 : 1;
+                Blob("#FFFFFF", x + lean, y, 9, 3, x, y + 3, 9, 4, x - lean, y + 7, 9, 3);
+                R(tab[n], x + lean, y, 9, 2); R("#A9B4C6", x + 2, y + 4, 5, 1); R("#A9B4C6", x + 2 - lean, y + 7, 4, 1);
+            }
+            if (k >= 32 && t % 4 >= 2) { R("#FFC21F", CX + 11, 36, 1, 3); R("#FFC21F", CX + 26, 36, 1, 3); R("#FFC21F", CX + 10, 37, 3, 1); R("#FFC21F", CX + 25, 37, 3, 1); }
+        }
+        void Sheet(int x, int y, string c) { R("#FFFFFF", x, y, 12, 1); R("#7F8CA6", x, y + 1, 12, 1); R(c, x + 8, y, 3, 2); }
 
         void Hat(Outfit o, int top, int f)
         {

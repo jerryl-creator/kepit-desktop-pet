@@ -34,6 +34,7 @@ namespace Kepit
                 case Mood.NeedsYou: return "needs you!";
                 case Mood.Done: return "all done!";
                 case Mood.Sleep: return "sleeping";
+                case Mood.Sorting: return "tidying up";
             }
             return "";
         }
@@ -194,7 +195,7 @@ namespace Kepit
             m.Items.Add(o);
 
             MenuItem a = new MenuItem(); a.Header = "Preview animation";
-            foreach (Mood x in new Mood[] { Mood.Thinking, Mood.Typing, Mood.Hammer, Mood.Search, Mood.NeedsYou, Mood.Done, Mood.Sleep })
+            foreach (Mood x in new Mood[] { Mood.Thinking, Mood.Typing, Mood.Hammer, Mood.Search, Mood.NeedsYou, Mood.Sorting, Mood.Done, Mood.Sleep })
             { Mood y = x; a.Items.Add(Item(PetView.Text(y), false, delegate { preview = y; previewUntil = view.Frame + 55; })); }
             m.Items.Add(a);
 
