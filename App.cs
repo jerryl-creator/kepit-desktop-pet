@@ -18,7 +18,8 @@ namespace Kepit
 {
     public class PetView : FrameworkElement
     {
-        public Mood Mood; public Outfit Outfit; public int Frame, LookX, LookY; public double Px = 3; public bool Label = true;
+        public Mood Mood; public Outfit Outfit; public int Frame, LookX, LookY; public double Px = 3; public bool Label = true; public string Note = "";
+        public int Babies { set { crab.Babies = value; } }
         readonly Crab crab = new Crab();
         public PetView() { RenderOptions.SetEdgeMode(this, EdgeMode.Aliased); }
         public void Resize(double px) { Px = px; Width = Crab.W * px; Height = Crab.H * px + 20; InvalidateVisual(); }
@@ -42,9 +43,9 @@ namespace Kepit
         protected override void OnRender(DrawingContext dc)
         {
             crab.Draw(dc, Px, Mood, Outfit, Frame, LookX, LookY);
-            string t = Text(Mood);
+            string t = Text(Mood); if (t != "") t += Note;
             if (!Label || t == "") return;
-            FormattedText ft = new FormattedText(t, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI Semibold"), 11.5, Brushes.White);
+            FormattedText ft = new FormattedText(t, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI Semibold"), 11.5, Brushes.White); ft.MaxTextWidth = 64 * Px - 16; ft.MaxLineCount = 1; ft.Trimming = TextTrimming.CharacterEllipsis;
             double cx = 32 * Px, y = Crab.H * Px - 4 * Px + 3;
             dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(225, 23, 52, 61)), null, new Rect(cx - ft.Width / 2 - 8, y, ft.Width + 16, ft.Height + 4), 9, 9);
             dc.DrawText(ft, new Point(cx - ft.Width / 2, y + 2));
@@ -84,7 +85,7 @@ namespace Kepit
         readonly WF.NotifyIcon tray = new WF.NotifyIcon();
         readonly Random rnd = new Random();
         Outfit outfit; bool dragging, wander; int pokeUntil, walkLeft, walkDir = 1, nextWalk = 200;
-        Mood? preview; int previewUntil;
+        Mood? preview; int previewUntil, babyUntil;
 
         public PetWindow()
         {
@@ -135,7 +136,7 @@ namespace Kepit
         void Tick(object sender, EventArgs e)
         {
             int f = ++view.Frame;
-            Mood m = monitor.Current;
+            string note; int babies; Mood m = monitor.Look(out note, out babies), real = m;
             if (preview != null) { if (f < previewUntil) m = preview.Value; else preview = null; }
             if (dragging) m = Mood.Drag;
             else if (f < pokeUntil) m = Mood.Poke;
@@ -150,6 +151,7 @@ namespace Kepit
                     m = Mood.Walk;
                 }
             }
+            view.Note = m == real ? note : ""; view.Babies = f < babyUntil ? 3 : babies;
             view.Mood = m;
             view.Outfit = outfit == Outfit.Auto ? Crab.ForDate(DateTime.Today) : outfit;
             double d = Dpi(); System.Drawing.Point c = WF.Cursor.Position;
@@ -197,6 +199,7 @@ namespace Kepit
             MenuItem a = new MenuItem(); a.Header = "Preview animation";
             foreach (Mood x in new Mood[] { Mood.Thinking, Mood.Typing, Mood.Hammer, Mood.Search, Mood.NeedsYou, Mood.Sorting, Mood.Done, Mood.Sleep })
             { Mood y = x; a.Items.Add(Item(PetView.Text(y), false, delegate { preview = y; previewUntil = view.Frame + 55; })); }
+            a.Items.Add(Item("baby crabs (subagents)", false, delegate { babyUntil = view.Frame + 55; }));
             m.Items.Add(a);
 
             MenuItem z = new MenuItem(); z.Header = "Size";

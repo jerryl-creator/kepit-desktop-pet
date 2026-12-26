@@ -22,6 +22,7 @@ namespace Kepit
 
         static readonly Dictionary<string, Brush> brushes = new Dictionary<string, Brush>();
         DrawingContext dc; double s; int hash;
+        public int Babies; // busy subagents; up to three are drawn
 
         static Brush B(string c)
         {
@@ -98,6 +99,17 @@ namespace Kepit
             if (mood == Mood.Sorting) Papers(f);
             BigClaw(l[0], l[1], l[2] == 1); SmallClaw(r[0], r[1], r[2] == 1);
             Effects(mood, outfit, f);
+            if (mood != Mood.Drag) for (int i = 0; i < Math.Min(3, Babies); i++) Baby(new int[] { 46, 57, 35 }[i], f + i * 5);
+        }
+
+        /// A little helper that hops along in front, waving one claw at a time.
+        void Baby(int x, int f)
+        {
+            int hop = new int[] { 0, 1, 2, 1, 0, 0, 0, 0 }[f % 8], y = 43 - hop, up = f / 4 % 2;
+            if (hop > 0) R("#28000000", x + 1, 51, 8, 1);
+            Blob(Claw, x - 1, y + 2 - up * 2, 2, 3, x + 9, y + up * 2, 2, 3, x + 2, y + 7, 2, 2, x + 6, y + 7, 2, 2);
+            Blob("#FFD07F", x + 2, y, 6, 1, x + 1, y + 1, 8, 1, x, y + 2, 10, 4, x + 1, y + 6, 8, 1);
+            R(Ink, x + 2, y + 2, 1, 2); R(Ink, x + 7, y + 2, 1, 2); R(Ink, x + 4, y + 4, 2, 1);
         }
 
         /// Hand positions: wrist x, wrist y, open. The left hand is the big claw.

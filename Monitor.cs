@@ -18,12 +18,12 @@ namespace Kepit
     /// tool name and time are used; nothing is stored or sent anywhere.
     public class Monitor
     {
-        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue, Packed = DateTime.MinValue; public bool Side; }
+        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue, Packed = DateTime.MinValue, Start = DateTime.MinValue; public bool Side; public string Project = ""; }
 
         readonly string root;
         readonly Dictionary<string, Track> tracks = new Dictionary<string, Track>();
         readonly object gate = new object();
-        Mood mood = Mood.Idle;
+        Mood mood = Mood.Idle; string note = ""; int babies;
         DateTime lastActivity = DateTime.UtcNow;
         Thread thread;
 
@@ -37,7 +37,8 @@ namespace Kepit
             return Path.Combine(cfg, "projects");
         }
 
-        public Mood Current { get { lock (gate) return mood; } }
+        /// The current mood, a note for the label (time taken, project name) and how many subagents are busy.
+        public Mood Look(out string note, out int babies) { lock (gate) { note = this.note; babies = this.babies; return mood; } }
 
         public void Start()
         {
@@ -68,8 +69,9 @@ namespace Kepit
                     try
                     {
                         if (t.Length == fi.Length) continue;
-                        DateTime before = t.At;
+                        DateTime before = t.At; bool resting = t.Mood == Mood.Done || t.Mood == Mood.Idle;
                         FindPacked(fi, t); ReadTail(fi, t); t.Length = fi.Length;
+                        if (t.Mood != Mood.Done && t.Mood != Mood.Idle && (resting || t.At - before > TimeSpan.FromMinutes(30))) t.Start = t.At; // a new task
                         if (t.Mood == Mood.Done && !t.Side && t.At != before && (now - t.At).TotalSeconds < 10) t.Cheer = now;
                     }
                     catch (IOException) { }
@@ -79,29 +81,51 @@ namespace Kepit
             // Forget logs that are old or deleted, so they can't hold a mood.
             foreach (string gone in new List<string>(tracks.Keys)) if (!seen.Contains(gone)) tracks.Remove(gone);
 
-            Mood best = Mood.Idle; int bestRank = 0; DateTime bestAt = DateTime.MinValue, newest = DateTime.MinValue;
+            Mood best = Mood.Idle; Track win = null; int bestRank = 0, busy = 0, sessions = 0; DateTime bestAt = DateTime.MinValue, newest = DateTime.MinValue;
             foreach (Track t in tracks.Values)
             {
                 if (t.At > newest) newest = t.At;
                 Mood m = Effective(t, now);
+                if (!t.Side) sessions++; else if (m != Mood.Idle) busy++;
                 int rank = m == Mood.NeedsYou ? 3 : m == Mood.Idle ? 0 : m == Mood.Done ? 1 : 2;
-                if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; }
+                if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; win = t; }
             }
             // Claude Code logs compacting only once it is over, so sort papers for 8 seconds from then.
             if (bestRank < 3)
                 foreach (Track t in tracks.Values)
-                    if ((now - t.Packed).TotalSeconds < 8) { best = Mood.Sorting; bestRank = 2; }
+                    if ((now - t.Packed).TotalSeconds < 8) { best = Mood.Sorting; bestRank = 2; win = t; }
             // One session finished while another works: celebrate for 3 seconds, then back to work.
             if (bestRank == 2)
                 foreach (Track t in tracks.Values)
-                    if (t.Mood == Mood.Done && (now - t.Cheer).TotalSeconds < 3) best = Mood.Done;
+                    if (t.Mood == Mood.Done && (now - t.Cheer).TotalSeconds < 3) { best = Mood.Done; win = t; }
+            string say = win == null ? "" : Note(best, win, sessions, now);
             lock (gate)
             {
+                note = say; babies = busy;
                 if (newest > lastActivity) lastActivity = newest;
                 if (best != Mood.Idle) lastActivity = now;
                 mood = best == Mood.Idle && now - lastActivity > TimeSpan.FromMinutes(5) ? Mood.Sleep : best;
                 return mood;
             }
+        }
+
+        /// "needs you!" and "all done!" name the project when several sessions are open. Times show from one minute.
+        string Note(Mood m, Track t, int sessions, DateTime now)
+        {
+            if (m == Mood.Sorting) return "";
+            if (t.Side) // a subagent: use the clock and project of the session it works for
+                foreach (KeyValuePair<string, Track> p in tracks)
+                    if (p.Value == t)
+                    {
+                        int cut = p.Key.IndexOf(Subagents, StringComparison.Ordinal); Track parent;
+                        if (cut > 0 && tracks.TryGetValue(p.Key.Substring(0, cut) + ".jsonl", out parent) && parent.Mood != Mood.Done && parent.Mood != Mood.Idle) t = parent;
+                        break;
+                    }
+            string name = (m == Mood.NeedsYou || m == Mood.Done) && sessions > 1 && t.Project != "" ? " \u00b7 " + t.Project : "";
+            if (m == Mood.NeedsYou || t.Start == DateTime.MinValue) return name;
+            int min = (int)((m == Mood.Done ? t.At : now) - t.Start).TotalMinutes;
+            string time = min < 1 ? "" : min < 60 ? min + "m" : min / 60 + "h" + (min % 60 > 0 ? " " + min % 60 + "m" : "");
+            return time == "" ? name : (m == Mood.Done ? " " : " \u00b7 ") + time + name;
         }
 
         /// Collects logs one folder at a time, so a folder that can't be opened doesn't hide the rest.
@@ -115,6 +139,8 @@ namespace Kepit
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+
+        static readonly string Subagents = Path.DirectorySeparatorChar + "subagents" + Path.DirectorySeparatorChar;
 
         static Mood Effective(Track t, DateTime now)
         {
@@ -175,7 +201,14 @@ namespace Kepit
                 bool whole; string text = Tail(fi, size, out whole);
                 string[] lines = text.Split('\n');
                 for (int i = lines.Length - 1; i >= (whole ? 0 : 1); i--)
-                    if (Classify(lines[i], t)) { if (fi.FullName.Contains(Path.DirectorySeparatorChar + "subagents" + Path.DirectorySeparatorChar)) t.Side = true; return; }
+                    if (Classify(lines[i], t))
+                    {
+                        if (fi.FullName.Contains(Subagents)) t.Side = true;
+                        // A subagent's last step hands its report back, and is followed only by a receipt.
+                        for (int k = i; t.Side && k >= Math.Max(0, i - 3); k--)
+                            if (lines[k].IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) >= 0) { if (lines[k].IndexOf("\"name\":\"SubagentHandback\"", StringComparison.Ordinal) >= 0) t.Mood = Mood.Done; break; }
+                        return;
+                    }
                 if (whole) return;
             }
         }
@@ -248,6 +281,8 @@ namespace Kepit
                 m = stop == null || stop == "tool_use" ? Mood.Thinking : Mood.Done;
             }
             else m = Mood.Thinking;
+            string cwd = Get(o, "cwd") as string;
+            if (!string.IsNullOrEmpty(cwd)) { string[] parts = cwd.TrimEnd('/', '\\').Split('/', '\\'); t.Project = parts[parts.Length - 1]; }
             t.Mood = m; t.At = at; t.Side = true.Equals(Get(o, "isSidechain"));
             return true;
         }

@@ -29,6 +29,22 @@ probe compacted-mid-task Sorting "" "$(working; packed 1)"
 probe compacted-earlier Thinking "" "$(working; packed 15)"
 probe compacted-then-asks NeedsYou "" "$(packed 1; tool AskUserQuestion 0)"
 probe subagent-finished Idle "/subagents" "$(finished)"
+# Label notes and busy subagents. Each session is a folder name, then its log line.
+state() { # name, expected, then pairs of log path and json
+  local n="$1" want="$2"; shift 2
+  while [ $# -gt 1 ]; do mkdir -p "$(dirname "$out/logs/$n/$1")"; printf "%s\n" "$2" > "$out/logs/$n/$1"; shift 2; done
+  "$app" --state "$out/logs/$n" "$out/got.txt"; local got; got="$(cat "$out/got.txt")"
+  if [ "$got" = "$want" ]; then echo "ok   $n: $got"; else fail "$n: wanted $want, got $got"; fi
+}
+at() { echo "{\"cwd\":\"$1\",${2#\{}"; }
+handback="$(tool SubagentHandback 2)
+{\"type\":\"user\",\"timestamp\":\"$(stamp 1)\",\"message\":{\"content\":[{\"type\":\"tool_result\"}]}}"
+state timer "Hammer|0| · 2m" p/a.jsonl "$(at /home/me/shop "$(tool Bash 150)")"
+state one-asks "NeedsYou|0|" p/a.jsonl "$(at /home/me/shop "$(tool AskUserQuestion 5)")"
+state two-one-asks "NeedsYou|0| · shop" p/a.jsonl "$(at /home/me/shop "$(tool AskUserQuestion 5)")" q/b.jsonl "$(at "C:\\\\Code\\\\blog" "$(tool Bash 1)")"
+state windows-path "NeedsYou|0| · blog" p/a.jsonl "$(at /home/me/shop "$(tool Bash 1)")" q/b.jsonl "$(at "C:\\\\Code\\\\blog" "$(tool AskUserQuestion 5)")"
+state helpers "Search|2| · 2m" p/a.jsonl "$(tool Agent 150)" p/a/subagents/x.jsonl "$(tool Grep 1)" p/a/subagents/y.jsonl "$(tool Bash 3)"
+state helper-done "Hammer|0| · 2m" p/a.jsonl "$(tool Agent 150)" p/a/subagents/x.jsonl "$handback"
 "$app" --sheet "$out/sheet.png" && [ -s "$out/sheet.png" ] && echo "ok   sheet" || fail "sheet"
 export KEPIT_HOME="$out/home"; rm -f "$out/smoke.txt"
 "$app" --smoke "$out/smoke.txt" & pid=$!

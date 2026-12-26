@@ -37,6 +37,7 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 | Reading or searching | Magnifying glass |
 | Asking you something | Waves with a "!" |
 | Just compacted the session | Sorts papers into a neat pile (8 seconds) |
+| Using subagents | Baby crabs join in, up to three |
 | Finished | Jumps with confetti (10 seconds) |
 | Quiet for 5 minutes | Sleeps |
 
@@ -44,11 +45,13 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 - Lost it off-screen? Tray icon > Bring Kepit back.
 - With several sessions open, "needs you" wins, then whichever is working.
   If one finishes while another works, Kepit celebrates for 3 seconds and gets back to it.
+- The label shows how long a task has taken, from one minute. With several sessions open,
+  "needs you!" and "all done!" also name the project.
 
 ## How it knows
 
 It reads the end of the session logs in `.claude/projects` in your home folder once a second.
-It uses only the event type, tool name and time, never sends anything, and never writes there.
+It uses only the event type, tool name, time and project folder name, never sends anything, and never writes there.
 That log format is internal to Claude Code, so an update could change it; the place to fix is `Monitor.cs`.
 
 Limits: normal Claude chats leave no local log, so only Claude Code activity shows.

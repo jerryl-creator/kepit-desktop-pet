@@ -19,7 +19,8 @@ namespace Kepit
 {
     public class PetView : Control
     {
-        public Mood Mood; public Outfit Outfit; public int Frame, LookX, LookY; public double Px = 3; public bool Label = true;
+        public Mood Mood; public Outfit Outfit; public int Frame, LookX, LookY; public double Px = 3; public bool Label = true; public string Note = "";
+        public int Babies { set { crab.Babies = value; } }
         readonly Crab crab = new Crab();
         public PetView() { RenderOptions.SetEdgeMode(this, EdgeMode.Aliased); }
         public void Resize(double px) { Px = px; Width = Crab.W * px; Height = Crab.H * px + 20; InvalidateVisual(); }
@@ -28,7 +29,7 @@ namespace Kepit
         /// Redraws only if the picture has changed. Mood also decides the status text.
         public void Refresh()
         {
-            int now = HashCode.Combine(crab.Signature(Mood, Outfit, Frame, LookX, LookY), Mood, Label);
+            int now = HashCode.Combine(crab.Signature(Mood, Outfit, Frame, LookX, LookY), Mood, Label, Note);
             if (now != drawn) { drawn = now; InvalidateVisual(); }
         }
 
@@ -52,9 +53,9 @@ namespace Kepit
         {
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size)); // so the whole pet can be grabbed
             crab.Draw(dc, Px, Mood, Outfit, Frame, LookX, LookY);
-            string t = Text(Mood);
+            string t = Text(Mood); if (t != "") t += Note;
             if (!Label || t == "") return;
-            FormattedText ft = new FormattedText(t, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("fonts:Inter#Inter", FontStyle.Normal, FontWeight.SemiBold), 11, Brushes.White);
+            FormattedText ft = new FormattedText(t, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("fonts:Inter#Inter", FontStyle.Normal, FontWeight.SemiBold), 11, Brushes.White) { MaxTextWidth = 64 * Px - 16, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
             double cx = 32 * Px, y = Crab.H * Px - 4 * Px + 3;
             dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(225, 23, 52, 61)), null, new Rect(cx - ft.Width / 2 - 8, y, ft.Width + 16, ft.Height + 5), 9, 9);
             dc.DrawText(ft, new Point(cx - ft.Width / 2, y + 2));
@@ -135,7 +136,7 @@ namespace Kepit
         readonly Monitor monitor = new Monitor(Monitor.DefaultRoot());
         readonly Settings cfg; readonly Random rnd = new Random();
         Outfit outfit; bool pressed, dragging, wander; PixelPoint grab, start;
-        int pokeUntil, walkLeft, walkDir = 1, nextWalk = 200, previewUntil; Mood? preview;
+        int pokeUntil, walkLeft, walkDir = 1, nextWalk = 200, previewUntil, babyUntil; Mood? preview;
         public int Frames { get { return view.Frame; } }
 
         public PetWindow(Settings cfg)
@@ -173,7 +174,7 @@ namespace Kepit
 
         void Tick()
         {
-            int f = ++view.Frame; Mood m = monitor.Current;
+            int f = ++view.Frame; string note; int babies; Mood m = monitor.Look(out note, out babies), real = m;
             if (preview != null) { if (f < previewUntil) m = preview.Value; else preview = null; }
             if (dragging) m = Mood.Drag;
             else if (f < pokeUntil) m = Mood.Poke;
@@ -189,6 +190,7 @@ namespace Kepit
                     m = Mood.Walk;
                 }
             }
+            view.Note = m == real ? note : ""; view.Babies = f < babyUntil ? 3 : babies;
             view.Mood = m; view.Outfit = outfit == Outfit.Auto ? Crab.ForDate(DateTime.Today) : outfit;
             view.Refresh();
         }
@@ -254,6 +256,7 @@ namespace Kepit
             MenuItem a = new MenuItem(); a.Header = "Preview animation";
             foreach (Mood y in new Mood[] { Mood.Thinking, Mood.Typing, Mood.Hammer, Mood.Search, Mood.NeedsYou, Mood.Sorting, Mood.Done, Mood.Sleep })
                 a.Items.Add(Item(PetView.Text(y), false, delegate { preview = y; previewUntil = view.Frame + 55; }));
+            a.Items.Add(Item("baby crabs (subagents)", false, delegate { babyUntil = view.Frame + 55; }));
             m.Items.Add(a);
             MenuItem z = new MenuItem(); z.Header = "Size"; string[] sn = { "Small", "Medium", "Large", "Extra large" };
             for (int i = 0; i < 4; i++)
@@ -307,6 +310,7 @@ namespace Kepit
         [STAThread]
         public static void Main(string[] a)
         {
+            if (a.Length == 3 && a[0] == "--state") { Monitor m = new Monitor(a[1]); m.Scan(DateTime.UtcNow); string note; int babies; Mood mood = m.Look(out note, out babies); File.WriteAllText(a[2], mood + "|" + babies + "|" + note); return; }
             if (a.Length == 3 && a[0] == "--probe") { File.WriteAllText(a[2], new Monitor(a[1]).Scan(DateTime.UtcNow).ToString()); return; }
             if (a.Length == 2 && a[0] == "--sheet") { Build().SetupWithoutStarting(); Sheet(a[1]); return; }
             if (a.Length == 2 && a[0] == "--icon") { Build().SetupWithoutStarting(); using (RenderTargetBitmap b = Picture(1024)) b.Save(a[1]); return; }
