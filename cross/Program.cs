@@ -24,6 +24,14 @@ namespace Kepit
         public PetView() { RenderOptions.SetEdgeMode(this, EdgeMode.Aliased); }
         public void Resize(double px) { Px = px; Width = Crab.W * px; Height = Crab.H * px + 20; InvalidateVisual(); }
 
+        int drawn;
+        /// Redraws only if the picture has changed. Mood also decides the status text.
+        public void Refresh()
+        {
+            int now = HashCode.Combine(crab.Signature(Mood, Outfit, Frame, LookX, LookY), Mood, Label);
+            if (now != drawn) { drawn = now; InvalidateVisual(); }
+        }
+
         public static string Text(Mood m)
         {
             switch (m)
@@ -182,7 +190,7 @@ namespace Kepit
                 }
             }
             view.Mood = m; view.Outfit = outfit == Outfit.Auto ? Crab.ForDate(DateTime.Today) : outfit;
-            view.InvalidateVisual();
+            view.Refresh();
         }
 
         void Down(object sender, PointerPressedEventArgs e)

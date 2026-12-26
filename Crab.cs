@@ -21,7 +21,7 @@ namespace Kepit
         const string Ink = "#3B1F1A", Skin = "#FFB84D", Claw = "#F2705E", Blush = "#FF8F6B";
 
         static readonly Dictionary<string, Brush> brushes = new Dictionary<string, Brush>();
-        DrawingContext dc; double s;
+        DrawingContext dc; double s; int hash;
 
         static Brush B(string c)
         {
@@ -33,7 +33,14 @@ namespace Kepit
 #endif
             return b;
         }
-        void R(string c, double x, double y, double w, double h) { if (w > 0 && h > 0) dc.DrawRectangle(B(c), null, new Rect(x * s, y * s, w * s, h * s)); }
+        /// Changes whenever the picture would, so callers can skip redrawing an identical one.
+        public int Signature(Mood mood, Outfit outfit, int f, int lookX, int lookY) { hash = 17; Draw(null, 1, mood, outfit, f, lookX, lookY); return hash; }
+        void Mix(int v) { hash = unchecked(hash * 31 + v); }
+        void R(string c, double x, double y, double w, double h)
+        {
+            if (dc == null) { Mix(c.GetHashCode()); Mix(x.GetHashCode()); Mix(y.GetHashCode()); Mix(w.GetHashCode()); Mix(h.GetHashCode()); return; }
+            if (w > 0 && h > 0) dc.DrawRectangle(B(c), null, new Rect(x * s, y * s, w * s, h * s));
+        }
         /// Rectangles (x,y,w,h ...) in one flat colour.
         void Blob(string c, params int[] r) { for (int i = 0; i < r.Length; i += 4) R(c, r[i], r[i + 1], r[i + 2], r[i + 3]); }
         void Arm(int x0, int y0, int x1, int y1)
