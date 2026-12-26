@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 #if CROSS
 using System.Text.Json;
@@ -12,10 +13,10 @@ using System.Web.Script.Serialization;
 
 namespace Kepit
 {
-    public enum Mood { Idle, Sleep, Thinking, Typing, Hammer, Search, NeedsYou, Done, Drag, Poke, Walk, Sorting }
+    public enum Mood { Idle, Sleep, Thinking, Typing, Hammer, Search, NeedsYou, Done, Drag, Poke, Walk, Sorting, Surf, Cook, Snack, Dizzy, Yawn }
 
     /// Read-only watcher over Claude Code's local session logs. Only the event kind,
-    /// tool name and time are used; nothing is stored or sent anywhere.
+    /// tool name, time and whether a command is a build are used; nothing is stored or sent anywhere.
     public class Monitor
     {
         class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue, Packed = DateTime.MinValue, Start = DateTime.MinValue; public bool Side; public string Project = "";
@@ -146,7 +147,7 @@ namespace Kepit
             {
                 string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 if (Path.IsPathRooted(cwd))
-                    for (DirectoryInfo d = new DirectoryInfo(cwd); d != null && d.FullName != home; d = d.Parent)
+                    for (DirectoryInfo d = new DirectoryInfo(cwd); d != null && !string.Equals(d.FullName, home, Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal); d = d.Parent)
                     {
                         string git = Path.Combine(d.FullName, ".git");
                         if (Directory.Exists(git)) return d.Name;
@@ -183,8 +184,8 @@ namespace Kepit
                 // File edits are near-instant, so a long-pending one is most likely an approval prompt.
                 case Mood.Typing: return age < 25 ? Mood.Typing : age < 1800 ? Mood.NeedsYou : Mood.Idle;
                 // Long commands log nothing until they finish. Logs this old are dropped anyway.
-                case Mood.Hammer:
-                case Mood.Search: return age < 2400 ? t.Mood : Mood.Idle;
+                case Mood.Hammer: case Mood.Search: case Mood.Surf:
+                case Mood.Cook: return age < 2400 ? t.Mood : Mood.Idle;
             }
             return Mood.Idle;
         }
@@ -311,14 +312,14 @@ namespace Kepit
 
             IDictionary<string, object> msg = Get(o, "message") as IDictionary<string, object>;
             object content = Get(msg, "content");
-            string kind = "text", name = "", body = content as string ?? "";
+            string kind = "text", name = "", command = "", body = content as string ?? "";
             IEnumerable blocks = content as object[];
             if (blocks != null)
                 foreach (object b in blocks)
                 {
                     IDictionary<string, object> d = b as IDictionary<string, object>;
                     kind = Get(d, "type") as string ?? "";
-                    if (kind == "tool_use") name = Get(d, "name") as string ?? "";
+                    if (kind == "tool_use") { name = Get(d, "name") as string ?? ""; command = Get(Get(d, "input") as IDictionary<string, object>, "command") as string ?? ""; }
                     if (kind == "text") body = Get(d, "text") as string ?? "";
                 }
 
@@ -326,7 +327,7 @@ namespace Kepit
             if (type == "user")
                 m = body.StartsWith("[Request interrupted") || body.StartsWith("<local-command") || body.StartsWith("<command-") ? Mood.Idle : Mood.Thinking;
             else if (true.Equals(Get(o, "isApiErrorMessage")) || Get(msg, "model") as string == "<synthetic>") m = Mood.Idle; // an error or filler from Claude Code, not a finished task
-            else if (kind == "tool_use") m = ForTool(name);
+            else if (kind == "tool_use") m = ForTool(name, command);
             else if (kind == "text")
             {
                 string stop = Get(msg, "stop_reason") as string;
@@ -340,13 +341,21 @@ namespace Kepit
             return true;
         }
 
-        static Mood ForTool(string n)
+        /// A build tool at the start of a command, so that "echo make" or a commit message doesn't count.
+        static readonly Regex Build = new Regex(@"(?:^|[;&|(\r\n])\s*(?:(?:bash|sh|pwsh|python3?|cmd(?:\.exe)?\s+/c)\s+)?[""']?(?:[^\s""';&|]*[\\/])?(?:"
+            + @"(?:npm|pnpm|yarn|bun)(?:\s+run)?\s+build\b|(?:npx\s+)?(?:dotnet|cargo|go|docker|docker\s+compose|swift|flutter|next|vite)\s+(?:build|publish)\b|cmake\s+--build\b"
+            + @"|(?:npx\s+)?(?:msbuild|xcodebuild|gradlew?|mvnw?|ninja|csc|tsc|webpack|pyinstaller)(?:\.\w+)?(?=[""'\s;&|]|$)|make(?:\s+-.*|\s+[\w-]+)?\s*(?:$|[;&|\r\n])|build\.(?:cmd|bat|sh|ps1|py)\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static Mood ForTool(string n, string command)
         {
             switch (n)
             {
                 case "AskUserQuestion": case "ExitPlanMode": return Mood.NeedsYou;
                 case "Edit": case "Write": case "NotebookEdit": case "MultiEdit": return Mood.Typing;
-                case "Read": case "Grep": case "Glob": case "WebSearch": case "WebFetch": case "ToolSearch": return Mood.Search;
+                case "Read": case "Grep": case "Glob": case "ToolSearch": return Mood.Search;
+                case "WebSearch": case "WebFetch": return Mood.Surf;
+                case "Bash": case "PowerShell": return Build.IsMatch(command.Length > 4000 ? command.Substring(0, 4000) : command) ? Mood.Cook : Mood.Hammer;
             }
             string l = n.ToLowerInvariant();
             if (l.Contains("search") || l.Contains("read") || l.Contains("list") || l.Contains("fetch")) return Mood.Search;

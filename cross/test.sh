@@ -17,6 +17,12 @@ probe edit Typing "" "$(tool Edit 1)"
 probe stuck-edit NeedsYou "" "$(tool Edit 60)"
 probe bash Hammer "" "$(tool Bash 1)"
 probe search Search "" "$(tool Grep 1)"
+probe web Surf "" "$(tool WebSearch 1)"
+run() { tool Bash 1 | sed "s#\"name\":\"Bash\"#&,\"input\":{\"command\":\"$1\"}#"; }
+probe build Cook "" "$(run "cd app \&\& npm run build")"
+probe build-script Cook "" "$(run "bash ./build.sh")"
+probe build-make Cook "" "$(run "make -j4")"
+probe not-a-build Hammer "" "$(run "git commit -m 'make build faster'; ls build.sh")"
 probe question NeedsYou "" "$(tool AskUserQuestion 5)"
 probe finished Done "" "$(finished)"
 # Compacting: the marker, a summary with an old time, then the restored context (300 KB) that buries the marker.

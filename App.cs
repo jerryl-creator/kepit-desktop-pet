@@ -20,6 +20,7 @@ namespace Kepit
     {
         public Mood Mood; public Outfit Outfit; public int Frame, LookX, LookY; public double Px = 3; public bool Label = true; public string Note = "";
         public int Babies { set { crab.Babies = value; } }
+        public int Since { set { crab.Since = value; } }
         readonly Crab crab = new Crab();
         public PetView() { RenderOptions.SetEdgeMode(this, EdgeMode.Aliased); }
         public void Resize(double px) { Px = px; Width = Crab.W * px; Height = Crab.H * px + 20; InvalidateVisual(); }
@@ -36,6 +37,11 @@ namespace Kepit
                 case Mood.Done: return "all done!";
                 case Mood.Sleep: return "sleeping";
                 case Mood.Sorting: return "tidying up";
+                case Mood.Surf: return "surfing the web";
+                case Mood.Cook: return "cooking a build";
+                case Mood.Snack: return "yum!";
+                case Mood.Dizzy: return "whoa...";
+                case Mood.Yawn: return "so late...";
             }
             return "";
         }
@@ -77,6 +83,10 @@ namespace Kepit
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Edges r);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+        struct Edges { public int Left, Top, Right, Bottom; }
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         readonly PetView view = new PetView();
@@ -84,14 +94,15 @@ namespace Kepit
         readonly Settings cfg = new Settings(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "kepit.settings.txt"));
         readonly WF.NotifyIcon tray = new WF.NotifyIcon();
         readonly Random rnd = new Random();
-        Outfit outfit; bool dragging, wander; int pokeUntil, walkLeft, walkDir = 1, nextWalk = 200;
-        Mood? preview; int previewUntil, babyUntil;
+        Outfit outfit; bool dragging, wander, sounds, shy, covered; int walkLeft, walkDir = 1, nextWalk = 200;
+        readonly Fun fun = new Fun(); int babyUntil; Mood heard = Mood.Idle; DateTime hideUntil = DateTime.MinValue; System.Media.SoundPlayer player;
 
         public PetWindow()
         {
             Title = "Kepit"; WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
             ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.WidthAndHeight;
             Topmost = cfg.Get("topmost", "1") == "1"; wander = cfg.Get("wander", "0") == "1"; view.Label = cfg.Get("label", "1") == "1";
+            sounds = cfg.Get("sounds", "0") == "1"; shy = cfg.Get("shy", "0") == "1";
             if (!Enum.TryParse(cfg.Get("outfit", "Auto"), out outfit)) outfit = Outfit.Auto;
             view.Resize(Math.Max(2, Math.Min(5, cfg.Num("size", 3))));
             Content = view;
@@ -110,7 +121,8 @@ namespace Kepit
 
             tray.Icon = MakeIcon(); tray.Text = "Kepit"; tray.Visible = true;
             tray.ContextMenuStrip = new WF.ContextMenuStrip();
-            tray.ContextMenuStrip.Items.Add("Bring Kepit back", null, delegate { Home(); Activate(); });
+            tray.ContextMenuStrip.Items.Add("Bring Kepit back", null, delegate { hideUntil = DateTime.MinValue; covered = false; Rest(false); Home(); Activate(); });
+            tray.ContextMenuStrip.Items.Add("Hide for an hour", null, delegate { HideForAnHour(); });
             tray.ContextMenuStrip.Items.Add("Open Claude", null, delegate { OpenClaude(); });
             tray.ContextMenuStrip.Items.Add("Quit", null, delegate { Close(); });
 
@@ -131,16 +143,36 @@ namespace Kepit
             System.Drawing.Rectangle r = WF.Screen.PrimaryScreen.WorkingArea; double k = Dpi();
             Left = r.Right / k - view.Width - 24; Top = r.Bottom / k - view.Height; SavePos();
         }
+        void HideForAnHour() { hideUntil = DateTime.UtcNow.AddHours(1); Rest(true); }
+        void Rest(bool hide) { if (hide && IsVisible) Hide(); else if (!hide && !IsVisible) Show(); }
+
+        /// Whether the window in front fills the whole screen Kepit is on: a video, game or slide show, not just a maximised window.
+        bool Covered()
+        {
+            IntPtr h = GetForegroundWindow(); Edges r; System.Text.StringBuilder name = new System.Text.StringBuilder(64);
+            if (h == IntPtr.Zero || h == new WindowInteropHelper(this).Handle || (GetWindowLong(h, -16) & 0xC00000) == 0xC00000 || !GetWindowRect(h, out r)) return false; // has a title bar
+            GetClassName(h, name, name.Capacity); string c = name.ToString();
+            if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow") return false; // the desktop, Start menu and task view
+            System.Drawing.Rectangle b = MyScreen().Bounds;
+            return r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
+        }
+
+        void Play(string name)
+        {
+            if (name == null || !sounds || !IsVisible) return;
+            try { player = new System.Media.SoundPlayer(new MemoryStream(Sounds.Wav(name))); player.Play(); } catch (Exception) { /* no sound device */ }
+        }
         void SavePos() { cfg.Set("x", Left); cfg.Set("y", Top); }
 
         void Tick(object sender, EventArgs e)
         {
             int f = ++view.Frame;
             string note; int babies; Mood m = monitor.Look(out note, out babies), real = m;
-            if (preview != null) { if (f < previewUntil) m = preview.Value; else preview = null; }
-            if (dragging) m = Mood.Drag;
-            else if (f < pokeUntil) m = Mood.Poke;
-            else if (m == Mood.Idle && wander)
+            if (f % 9 == 0) covered = shy && Covered();
+            if (!dragging) Rest(covered || DateTime.UtcNow < hideUntil);
+            Play(Sounds.For(heard, real)); heard = real;
+            if (dragging) { m = Mood.Drag; fun.Shake(Left, f); } else m = fun.Mix(real, f, DateTime.Now);
+            if (m == Mood.Idle && wander)
             {
                 if (walkLeft == 0 && f > nextWalk) { walkLeft = rnd.Next(20, 70); walkDir = rnd.Next(2) == 0 ? -1 : 1; }
                 if (walkLeft > 0)
@@ -151,7 +183,7 @@ namespace Kepit
                     m = Mood.Walk;
                 }
             }
-            view.Note = m == real ? note : ""; view.Babies = f < babyUntil ? 3 : babies;
+            view.Note = m == real ? note : ""; view.Babies = f < babyUntil ? 3 : babies; view.Since = fun.Since;
             view.Mood = m;
             view.Outfit = outfit == Outfit.Auto ? Crab.ForDate(DateTime.Today) : outfit;
             double d = Dpi(); System.Drawing.Point c = WF.Cursor.Position;
@@ -164,9 +196,9 @@ namespace Kepit
         {
             if (e.ClickCount == 2) { OpenClaude(); return; }
             double x = Left, y = Top;
-            dragging = true;
+            dragging = true; fun.Grab(x);
             try { DragMove(); } finally { dragging = false; }
-            if (Math.Abs(Left - x) + Math.Abs(Top - y) < 3) pokeUntil = view.Frame + 14; else SavePos();
+            if (Math.Abs(Left - x) + Math.Abs(Top - y) < 3) fun.Start(Mood.Poke, view.Frame, 14); else { SavePos(); fun.Drop(view.Frame); }
         }
 
         static void OpenClaude()
@@ -189,6 +221,7 @@ namespace Kepit
         {
             ContextMenu m = new ContextMenu();
             m.Items.Add(Item("Open Claude", false, OpenClaude));
+            m.Items.Add(Item("Give a snack", false, delegate { fun.Start(Mood.Snack, view.Frame, 40); Play("snack"); }));
             m.Items.Add(new Separator());
 
             MenuItem o = new MenuItem(); o.Header = "Outfit";
@@ -197,8 +230,8 @@ namespace Kepit
             m.Items.Add(o);
 
             MenuItem a = new MenuItem(); a.Header = "Preview animation";
-            foreach (Mood x in new Mood[] { Mood.Thinking, Mood.Typing, Mood.Hammer, Mood.Search, Mood.NeedsYou, Mood.Sorting, Mood.Done, Mood.Sleep })
-            { Mood y = x; a.Items.Add(Item(PetView.Text(y), false, delegate { preview = y; previewUntil = view.Frame + 55; })); }
+            foreach (Mood x in new Mood[] { Mood.Thinking, Mood.Typing, Mood.Hammer, Mood.Cook, Mood.Search, Mood.Surf, Mood.NeedsYou, Mood.Sorting, Mood.Done, Mood.Sleep, Mood.Yawn, Mood.Dizzy })
+            { Mood y = x; a.Items.Add(Item(PetView.Text(y), false, delegate { fun.Start(y, view.Frame, y == Mood.Yawn ? 24 : 55); })); }
             a.Items.Add(Item("baby crabs (subagents)", false, delegate { babyUntil = view.Frame + 55; }));
             m.Items.Add(a);
 
@@ -214,6 +247,9 @@ namespace Kepit
             m.Items.Add(Item("Always on top", Topmost, delegate { Topmost = !Topmost; cfg.Set("topmost", Topmost ? 1 : 0); }));
             m.Items.Add(Item("Walk around when idle", wander, delegate { wander = !wander; walkLeft = 0; nextWalk = view.Frame + 10; cfg.Set("wander", wander ? 1 : 0); }));
             m.Items.Add(Item("Show status text", view.Label, delegate { view.Label = !view.Label; cfg.Set("label", view.Label ? 1 : 0); }));
+            m.Items.Add(Item("Sounds", sounds, delegate { sounds = !sounds; cfg.Set("sounds", sounds ? 1 : 0); Play("done"); }));
+            m.Items.Add(Item("Hide during full-screen apps", shy, delegate { shy = !shy; cfg.Set("shy", shy ? 1 : 0); }));
+            m.Items.Add(Item("Hide for an hour", false, HideForAnHour));
             m.Items.Add(Item("Start with Windows", AutoStart(), delegate { SetAutoStart(!AutoStart()); }));
             m.Items.Add(new Separator());
             m.Items.Add(Item("Quit", false, Close));

@@ -23,6 +23,7 @@ namespace Kepit
         static readonly Dictionary<string, Brush> brushes = new Dictionary<string, Brush>();
         DrawingContext dc; double s; int hash;
         public int Babies; // busy subagents; up to three are drawn
+        public int Since; // the frame a snack, yawn or dizzy spell began
 
         static Brush B(string c)
         {
@@ -77,13 +78,18 @@ namespace Kepit
                 case Mood.Walk: dy = f % 4 < 2 ? -1 : 0; h += f % 4 < 2 ? 1 : -1; break;
                 case Mood.Typing: h -= f % 2; break;
                 case Mood.Hammer: if (f % 6 >= 4) { w++; h -= 2; } break;
+                case Mood.Surf: dy = new int[] { -6, -7, -8, -9, -8, -7 }[f / 2 % 6]; h -= f / 2 % 6 < 2 ? 1 : 0; break;
+                case Mood.Snack: w += f / 2 % 2; h -= f / 2 % 2; break;
+                case Mood.Dizzy: w += f % 8 < 4 ? 1 : 0; h -= f % 8 < 4 ? 2 : 0; break;
+                case Mood.Yawn: h += Gape(f) / 2; w -= Gape(f) / 4; break;
                 default: if (f % 16 >= 8) h--; break;
             }
             int foot = Ground - 2 + dy, top = foot - h;
 
             int shadow = 14 + dy / 2;
-            R("#28000000", CX - shadow, Ground, shadow * 2, 2);
+            if (mood != Mood.Surf) R("#28000000", CX - shadow, Ground, shadow * 2, 2);
             Buddy(outfit, f);
+            if (mood == Mood.Surf) Board(foot + 2, f);
             Feet(mood, foot, f);
 
             int[] l, r; Hands(mood, f, dy, out l, out r);
@@ -91,13 +97,16 @@ namespace Kepit
             Body(top, w, h);
             if (outfit == Outfit.Snowman) Scarf(foot - 5, w);
             Face(mood, top, h, f, lookX, lookY);
-            Hat(outfit, top + 1, f);
+            if (mood == Mood.Cook) ChefHat(top + 1); else Hat(outfit, top + 1, f);
 
             if (mood == Mood.Typing) Laptop(f);
             if (mood == Mood.Hammer) Hammer(l[0], l[1], f);
             if (mood == Mood.Search) Lens(l[0], l[1]);
             if (mood == Mood.Sorting) Papers(f);
+            if (mood == Mood.Cook) Pot(l[0], l[1], f);
+            if (mood == Mood.Snack) Bite(f);
             BigClaw(l[0], l[1], l[2] == 1); SmallClaw(r[0], r[1], r[2] == 1);
+            if (mood == Mood.Surf) Waves(f);
             Effects(mood, outfit, f);
             if (mood != Mood.Drag) for (int i = 0; i < Math.Min(3, Babies); i++) Baby(new int[] { 46, 57, 35 }[i], f + i * 5);
         }
@@ -129,6 +138,11 @@ namespace Kepit
                 case Mood.Done: l[1] = 32 + dy; r[1] = 32 + dy; l[2] = r[2] = f / 2 % 2; break;
                 case Mood.Drag: l[1] = 32 + f % 2; r[1] = 32 + f % 2; l[2] = r[2] = 1; break;
                 case Mood.Walk: l[2] = f / 2 % 2; r[2] = 1 - l[2]; break;
+                case Mood.Surf: l = new int[] { CX - 21, 40 + dy + f / 4 % 2, f / 4 % 2 }; r = new int[] { CX + 20, 40 + dy - f / 4 % 2, 1 }; break;
+                case Mood.Cook: l = new int[] { 8 + new int[] { 0, 1, 2, 2, 1, 0, -1, -1 }[f % 8], 37 + new int[] { 0, 0, 0, 1, 1, 1, 1, 0 }[f % 8], 0 }; break;
+                case Mood.Snack: if (Bites(f) < 4) { l = new int[] { CX - 13, 50, 0 }; r = new int[] { CX + 10, 48, 0 }; } else { l[1] = 40; r[1] = 39; l[2] = r[2] = f / 2 % 2; } break;
+                case Mood.Dizzy: l[0] += f % 8 < 4 ? 0 : 2; l[1] = 48; r[0] += f % 8 < 4 ? 0 : 2; r[1] = 47; break;
+                case Mood.Yawn: if (Gape(f) > 0) r = new int[] { CX + 9, 47, 0 }; break;
                 case Mood.Sorting:
                     { int k = f % 40, t = k % 8, n = k / 8; // four tosses, then pat the pile straight
                       if (n < 4) { l = new int[] { CX - 20, 46 - new int[] { 0, 6, 9, 6, 3, 0, 0, 0 }[t], t > 0 && t < 4 ? 1 : 0 }; r = new int[] { CX + 19, 45 - n * 2 - (t > 4 ? 4 : 0), t > 4 ? 1 : 0 }; }
@@ -162,18 +176,25 @@ namespace Kepit
         {
             if (m == Mood.Typing) { lx = f / 6 % 3 - 1; ly = 1; }
             if (m == Mood.Thinking) { lx = 1; ly = -1; }
-            if (m == Mood.Search || m == Mood.Hammer) { lx = -1; ly = 0; }
+            if (m == Mood.Surf) { lx = 1; ly = 0; }
+            if (m == Mood.Yawn || m == Mood.Dizzy) lx = ly = 0;
+            if (m == Mood.Snack) { lx = 0; ly = Bites(f) > 3 ? 0 : 1; }
+            if (m == Mood.Search || m == Mood.Hammer || m == Mood.Cook) { lx = -1; ly = 0; }
             if (m == Mood.Sorting) { int k = f % 40, t = k % 8; lx = k >= 32 || t > 4 ? 1 : t < 3 ? -1 : 0; ly = k < 32 && t > 1 && t < 6 ? -1 : 0; } // watch the sheet
             int y = top + h * 2 / 5 + ly;
-            bool shut = m == Mood.Sleep || (f % 37 < 2 && m != Mood.Drag), happy = m == Mood.Done || m == Mood.Poke;
+            bool shut = m == Mood.Sleep || (m == Mood.Yawn && Gape(f) > 0) || (f % 37 < 2 && m != Mood.Drag), happy = m == Mood.Done || m == Mood.Poke || (m == Mood.Snack && Bites(f) > 3);
             foreach (int x in new int[] { CX - 7 + lx, CX + 5 + lx })
             {
-                if (happy) { R(Ink, x - 1, y + 1, 1, 1); R(Ink, x, y, 2, 1); R(Ink, x + 2, y + 1, 1, 1); }
+                if (m == Mood.Dizzy) Blob(Ink, x - 1, y, 1, 1, x + 2, y, 1, 1, x, y + 1, 2, 1, x - 1, y + 2, 1, 1, x + 2, y + 2, 1, 1);
+                else if (happy) { R(Ink, x - 1, y + 1, 1, 1); R(Ink, x, y, 2, 1); R(Ink, x + 2, y + 1, 1, 1); }
                 else if (shut) R(Ink, x - 1, y + 2, 4, 1);
                 else R(Ink, x, y, 2, 3);
             }
             R(Blush, CX - 11 + lx, y + 4, 3, 2); R(Blush, CX + 8 + lx, y + 4, 3, 2);
             if (happy) { R(Ink, CX - 2 + lx, y + 3, 4, 1); R(Ink, CX - 1 + lx, y + 4, 2, 1); }
+            else if (m == Mood.Yawn && Gape(f) > 0) { int g = Gape(f); R(Ink, CX - 2 + lx, y + 3, 4, g); if (g > 3) R(Claw, CX - 1 + lx, y + 1 + g, 2, 2); R("#8FD3FF", CX + 8 + lx, y + 2, 1, 2); }
+            else if (m == Mood.Dizzy) { R(Ink, CX - 2 + lx, y + 4 - f / 4 % 2, 2, 1); R(Ink, CX + lx, y + 3 + f / 4 % 2, 2, 1); }
+            else if (m == Mood.Snack) R(Ink, CX - 1 + lx, y + 3, 2, f / 2 % 2 == 0 ? 2 : 1);
             else if (m == Mood.Drag || m == Mood.NeedsYou) R(Ink, CX - 1 + lx, y + 3, 2, 2);
             else R(Ink, CX - 1 + lx, y + 3, 2, 1);
         }
@@ -225,6 +246,59 @@ namespace Kepit
             if (k >= 32 && t % 4 >= 2) { R("#FFC21F", CX + 11, 36, 1, 3); R("#FFC21F", CX + 26, 36, 1, 3); R("#FFC21F", CX + 10, 37, 3, 1); R("#FFC21F", CX + 25, 37, 3, 1); }
         }
         void Sheet(int x, int y, string c) { R("#FFFFFF", x, y, 12, 1); R("#7F8CA6", x, y + 1, 12, 1); R(c, x + 8, y, 3, 2); }
+
+        /// Web searches: a surfboard on moving waves. The board goes behind the feet, the waves in front.
+        void Board(int y, int f)
+        {
+            Blob("#17867A", CX - 22, y, 41, 1, CX - 24, y + 1, 46, 2, CX - 20, y + 3, 37, 1, CX + 17, y - 1, 6, 2, CX + 20, y - 3, 4, 3);
+            Blob("#FFE66D", CX - 23, y + 1, 45, 1); Blob("#17867A", CX - 19, y + 3, 3, 4); // stripe and fin
+        }
+        void Waves(int f)
+        {
+            for (int x = 0; x < W; x += 2)
+            {
+                int p = (x / 2 + f) % 10, y = 49 - (p < 2 || p > 8 ? 0 : p < 4 || p > 6 ? 1 : 2);
+                R("#4AA8E8", x, y, 2, 54 - y); if (p > 2 && p < 8) R("#FFFFFF", x, y, 2, 1);
+                R("#2F86C9", x, 52, 2, 2);
+            }
+            for (int i = 0; i < 3; i++) { int t = (f + i * 4) % 12; if (t < 8) R("#BFEAFA", 12 - t - i, 44 - t + t * t / 6 + i, 2, 2); }
+        }
+
+        /// Builds: a chef's hat, and a pot stirred with the big claw.
+        void ChefHat(int y)
+        {
+            Blob("#FFFFFF", CX - 6, y - 5, 12, 5, CX - 8, y - 10, 16, 5, CX - 7, y - 11, 14, 1, CX - 3, y - 13, 7, 2);
+            Blob("#D5DEEA", CX - 6, y - 1, 12, 1, CX - 3, y - 5, 1, 3, CX + 2, y - 5, 1, 3);
+        }
+        void Pot(int x, int y, int f)
+        {
+            Blob("#A9713F", x, y, 2, 6);
+            Blob("#56626C", 1, 43, 15, 7, 2, 50, 13, 1, -1, 45, 2, 2, 16, 45, 2, 2); Blob("#7C8A94", 0, 42, 17, 2, 3, 45, 2, 4);
+            R(f / 3 % 2 == 0 ? "#FFB84D" : "#F2705E", 4 + f / 3 % 3 * 4, 41, 2, 1);
+            for (int i = 0; i < 3; i++) { int t = (f + i * 6) % 18; if (t < 14) R("#C8FFFFFF", 1 + i * 6 + t / 3 % 2, 30 - t, 2 + t / 7, 2); }
+        }
+
+        /// Snacks last 40 frames: four bites, then hearts.
+        int Bites(int f) { return (f - Since + 4000) % 40 / 7; }
+        void Bite(int f)
+        {
+            int n = Bites(f), kind = Since % 3; if (n > 3) return;
+            string[][] rows = {
+                new string[] { "#C98A4B", "#C98A4B", "#D99B5A", "#D99B5A", "#D99B5A", "#D99B5A", "#C98A4B", "#C98A4B" },   // cookie
+                new string[] { "#F78FB3", "#F78FB3", "#FFFFFF", "#FFFFFF", "#F78FB3", "#F78FB3", "#FFFFFF", "#6DBB45" },   // kuih lapis
+                new string[] { "#F2555A", "#F2555A", "#F2555A", "#F2555A", "#F2555A", "#F2555A", "#E8F5C8", "#4E9A3B" } }; // watermelon
+            for (int i = n * 2; i < 8; i++)
+            {
+                int hw = kind == 1 ? 5 : kind == 0 ? new int[] { 3, 5, 6, 6, 6, 6, 5, 3 }[i] : new int[] { 1, 2, 3, 4, 5, 6, 6, 5 }[i];
+                R(rows[kind][i], CX - hw, 42 + i, hw * 2, 1);
+            }
+            if (kind == 0) { if (n < 2) R(Ink, CX - 3, 44 + n, 2, 1); R(Ink, CX + 2, 47, 2, 1); R(Ink, CX - 2, 48, 1, 1); }
+            if (kind == 2) { if (n < 2) R(Ink, CX - 1, 45, 1, 1); R(Ink, CX + 2, 47, 1, 1); R(Ink, CX - 3, 47, 1, 1); }
+            if (n > 0) for (int i = 0; i < 3; i++) R(rows[kind][0], CX - 9 + i * 8, 40 + (f * 2 + i * 3) % 9, 1, 1); // crumbs
+        }
+
+        /// How wide a yawn is open, 0 to 6. One yawn takes 24 frames.
+        int Gape(int f) { int k = (f - Since + 4800) % 24; return k < 4 || k > 20 ? 0 : Math.Min(6, Math.Min(k - 3, 21 - k)); }
 
         void Hat(Outfit o, int top, int f)
         {
@@ -316,7 +390,13 @@ namespace Kepit
                 string[] c = { "#FF6B6B", "#FFC83D", "#6CC9B8", "#6FB9F0", "#B58CF0" };
                 for (int i = 0; i < 16; i++) R(c[i % 5], (i * 23 + 5 + f / 3 % 2) % W, (i * 13 + f * 2) % 46, 2, i % 2 + 1);
             }
-            if (m == Mood.Poke)
+            if (m == Mood.Dizzy) // stars circling the head, the far ones smaller
+                for (int i = 0; i < 4; i++)
+                {
+                    double a = f * .45 + i * Math.PI / 2; int x = CX + (int)Math.Round(Math.Cos(a) * 14), y = 24 + (int)Math.Round(Math.Sin(a) * 3);
+                    if (Math.Sin(a) > 0) Blob("#FFC21F", x - 1, y, 4, 2, x, y - 1, 2, 4); else R("#E0A010", x, y, 2, 2);
+                }
+            if (m == Mood.Poke || (m == Mood.Snack && Bites(f) > 3))
                 foreach (int x in new int[] { 18, 41 }) { int y = 18 - f % 10; Blob("#E5484D", x, y, 2, 2, x + 3, y, 2, 2, x, y + 1, 5, 2, x + 1, y + 3, 3, 1, x + 2, y + 4, 1, 1); }
         }
 

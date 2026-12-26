@@ -34,7 +34,9 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 | Thinking or writing a reply | Thought bubble |
 | Editing files | Types on a laptop |
 | Running commands or other tools | Hammers |
-| Reading or searching | Magnifying glass |
+| Running a build (npm, make, dotnet, cargo and so on) | Chef's hat and a bubbling pot |
+| Reading or searching files | Magnifying glass |
+| Searching or reading the web | Surfs |
 | Asking you something | Waves with a "!" |
 | Just compacted the session | Sorts papers into a neat pile (8 seconds) |
 | Using subagents | Baby crabs join in, up to three |
@@ -43,6 +45,10 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 
 - Drag to move, click to poke, double-click to open Claude, right-click for the menu.
 - Lost it off-screen? Tray icon > Bring Kepit back.
+- Right-click > Give a snack. Shake it while dragging and it gets dizzy. Between midnight and 5 am it yawns now and then.
+- **Quiet:** "Hide for an hour" is in both menus, and "Bring Kepit back" ends it early. On Mac and Linux, opening Kepit again does too.
+  On Windows, "Hide during full-screen apps" is off until you switch it on.
+- **Sounds** are off until you switch them on: a chime when Claude needs you, another when it finishes.
 - With several sessions open, "needs you" wins, then whichever is working.
   If one finishes while another works, Kepit celebrates for 3 seconds and gets back to it.
 - The label shows how long a task has taken, from one minute. With several sessions open,
@@ -51,7 +57,7 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 ## How it knows
 
 It reads the end of the session logs in `.claude/projects` in your home folder once a second.
-It uses only the event type, tool name, time and project folder name (or the Git repository around it), never sends anything, and never writes there.
+It uses only the event type, tool name, time and project folder name (or the Git repository around it), and checks whether a command is a build. It never sends anything or writes there.
 That log format is internal to Claude Code, so an update could change it; the place to fix is `Monitor.cs`.
 
 Limits: normal Claude chats leave no local log, so only Claude Code activity shows.
