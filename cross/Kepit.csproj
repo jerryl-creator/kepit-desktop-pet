@@ -18,6 +18,8 @@
   <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
+    <!-- Trimming drops precompiled code, which makes Kepit slow to open. This puts it back. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Crab.cs" />

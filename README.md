@@ -51,7 +51,7 @@ Kepit is an unofficial fan project, not made or endorsed by Anthropic.
 ## How it knows
 
 It reads the end of the session logs in `.claude/projects` in your home folder once a second.
-It uses only the event type, tool name, time and project folder name, never sends anything, and never writes there.
+It uses only the event type, tool name, time and project folder name (or the Git repository around it), never sends anything, and never writes there.
 That log format is internal to Claude Code, so an update could change it; the place to fix is `Monitor.cs`.
 
 Limits: normal Claude chats leave no local log, so only Claude Code activity shows.

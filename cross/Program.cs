@@ -135,7 +135,7 @@ namespace Kepit
         readonly PetView view = new PetView();
         readonly Monitor monitor = new Monitor(Monitor.DefaultRoot());
         readonly Settings cfg; readonly Random rnd = new Random();
-        Outfit outfit; bool pressed, dragging, wander; PixelPoint grab, start;
+        Outfit outfit; bool pressed, dragging, wander, settle; PixelPoint grab, start, spot;
         int pokeUntil, walkLeft, walkDir = 1, nextWalk = 200, previewUntil, babyUntil; Mood? preview;
         public int Frames { get { return view.Frame; } }
 
@@ -149,8 +149,10 @@ namespace Kepit
             if (!Enum.TryParse(cfg.Get("outfit", "Auto"), out outfit)) outfit = Outfit.Auto;
             view.Resize(Math.Max(2, Math.Min(5, cfg.Num("size", 3)))); Content = view;
             bool firstRun = cfg.Get("x", "") == "";
-            Position = new PixelPoint(cfg.Num("x", 0), cfg.Num("y", 0));
+            Place(new PixelPoint(cfg.Num("x", 0), cfg.Num("y", 0)));
             Opened += delegate { if (firstRun || Screens.ScreenFromPoint(Middle()) == null) Home(); };
+            // A window manager may refuse a move that would put the old, larger window off the screen, so ask again once it has shrunk.
+            Resized += delegate { if (settle) { settle = false; Place(spot); } };
             view.PointerPressed += Down; view.PointerMoved += Move; view.PointerReleased += Up;
             view.PointerCaptureLost += delegate { if (pressed) EndDrag(); }; // interrupted: no release event is coming
             view.PointerExited += delegate { view.LookX = view.LookY = 0; };
@@ -165,12 +167,20 @@ namespace Kepit
         public void Home()
         {
             Avalonia.Platform.Screen s = Screens.Primary ?? (Screens.All.Count > 0 ? Screens.All[0] : null); if (s == null) return;
-            MoveAndSave(new PixelPoint(s.WorkingArea.Right - Wide - 24, s.WorkingArea.Bottom - High));
+            Place(new PixelPoint(s.WorkingArea.Right - Wide - 24, s.WorkingArea.Bottom - High)); SavePos();
         }
-        void SavePos() { SavePos(Position); }
-        void SavePos(PixelPoint p) { cfg.Set("x", p.X); cfg.Set("y", p.Y); }
-        // On X11, Position keeps its old value until the window manager confirms the move, so save the target instead.
-        void MoveAndSave(PixelPoint p) { Position = p; SavePos(p); }
+        // On X11, Position keeps its old value until the window manager confirms the move, so remember and save the target instead.
+        void Place(PixelPoint p) { spot = p; Position = p; }
+        void SavePos() { cfg.Set("x", spot.X); cfg.Set("y", spot.Y); }
+        /// Grows or shrinks around the feet, staying on the screen.
+        void ChangeSize(int px)
+        {
+            int w = Wide, h = High; PixelPoint p = Position; Avalonia.Platform.Screen s = Screens.ScreenFromPoint(Middle());
+            view.Resize(px); cfg.Set("size", px);
+            int x = p.X + (w - Wide) / 2, y = p.Y + h - High;
+            if (s != null) { x = Math.Max(s.WorkingArea.X, Math.Min(x, s.WorkingArea.Right - Wide)); y = Math.Max(s.WorkingArea.Y, Math.Min(y, s.WorkingArea.Bottom - High)); }
+            Place(new PixelPoint(x, y)); SavePos(); settle = true;
+        }
 
         void Tick()
         {
@@ -185,7 +195,7 @@ namespace Kepit
                 if (walkLeft > 0 && s != null)
                 {
                     int x = Position.X + walkDir * (int)(view.Px * DesktopScaling);
-                    if (x < s.WorkingArea.X || x + Wide > s.WorkingArea.Right) walkDir = -walkDir; else Position = new PixelPoint(x, Position.Y);
+                    if (x < s.WorkingArea.X || x + Wide > s.WorkingArea.Right) walkDir = -walkDir; else Place(new PixelPoint(x, Position.Y));
                     if (--walkLeft == 0) { nextWalk = f + rnd.Next(80, 300); SavePos(); }
                     m = Mood.Walk;
                 }
@@ -210,7 +220,7 @@ namespace Kepit
             if (!pressed) return;
             PixelPoint now = view.PointToScreen(p); int dx = now.X - grab.X, dy = now.Y - grab.Y;
             if (!dragging && Math.Abs(dx) + Math.Abs(dy) < 5) return;
-            dragging = true; Position = new PixelPoint(start.X + dx, start.Y + dy);
+            dragging = true; settle = false; Place(new PixelPoint(start.X + dx, start.Y + dy));
         }
         void Up(object sender, PointerReleasedEventArgs e)
         {
@@ -224,7 +234,9 @@ namespace Kepit
         {
             try
             {
-                ProcessStartInfo i = new ProcessStartInfo(file); i.UseShellExecute = false; i.RedirectStandardError = true; foreach (string a in args) i.ArgumentList.Add(a);
+                // Discard messages through the shell. A pipe would close under an app that is still starting, and break its logging.
+                ProcessStartInfo i = new ProcessStartInfo("/bin/sh"); i.UseShellExecute = false;
+                i.ArgumentList.Add("-c"); i.ArgumentList.Add("exec \"$0\" \"$@\" >/dev/null 2>&1"); i.ArgumentList.Add(file); foreach (string a in args) i.ArgumentList.Add(a);
                 using (Process p = Process.Start(i)) return p.WaitForExit(4000) && p.ExitCode == 0;
             }
             catch (Exception) { return false; }
@@ -262,7 +274,7 @@ namespace Kepit
             for (int i = 0; i < 4; i++)
             {
                 int px = i + 2;
-                z.Items.Add(Item(sn[i], view.Px == px, delegate { int w = Wide, h = High; view.Resize(px); cfg.Set("size", px); MoveAndSave(new PixelPoint(Position.X + (w - Wide) / 2, Position.Y + h - High)); }));
+                z.Items.Add(Item(sn[i], view.Px == px, delegate { ChangeSize(px); }));
             }
             m.Items.Add(z); m.Items.Add(new Separator());
             m.Items.Add(Item("Always on top", Topmost, delegate { Topmost = !Topmost; cfg.Set("topmost", Topmost ? 1 : 0); }));
@@ -304,7 +316,8 @@ namespace Kepit
 
         static AppBuilder Build()
         {
-            return AppBuilder.Configure<KepitApp>().UsePlatformDetect().WithInterFont().With(new MacOSPlatformOptions { ShowInDock = false });
+            // On Linux, draw without the graphics card: the window is tiny, and loading a driver costs about 35 MB of memory.
+            return AppBuilder.Configure<KepitApp>().UsePlatformDetect().WithInterFont().With(new X11PlatformOptions { RenderingMode = new X11RenderingMode[] { X11RenderingMode.Software } }).With(new MacOSPlatformOptions { ShowInDock = false });
         }
 
         [STAThread]

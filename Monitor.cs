@@ -18,7 +18,8 @@ namespace Kepit
     /// tool name and time are used; nothing is stored or sent anywhere.
     public class Monitor
     {
-        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue, Packed = DateTime.MinValue, Start = DateTime.MinValue; public bool Side; public string Project = ""; }
+        class Track { public long Length = -1; public Mood Mood = Mood.Idle; public DateTime At = DateTime.MinValue, Cheer = DateTime.MinValue, Packed = DateTime.MinValue, Start = DateTime.MinValue; public bool Side; public string Project = "";
+            public string Cwd = "", Named = ""; public bool Resting = true, Typed, Stopped; public long Next; public DateTime Last = DateTime.MinValue, StoppedAt = DateTime.MinValue; }
 
         readonly string root;
         readonly Dictionary<string, Track> tracks = new Dictionary<string, Track>();
@@ -69,9 +70,9 @@ namespace Kepit
                     try
                     {
                         if (t.Length == fi.Length) continue;
-                        DateTime before = t.At; bool resting = t.Mood == Mood.Done || t.Mood == Mood.Idle;
-                        FindPacked(fi, t); ReadTail(fi, t); t.Length = fi.Length;
-                        if (t.Mood != Mood.Done && t.Mood != Mood.Idle && (resting || t.At - before > TimeSpan.FromMinutes(30))) t.Start = t.At; // a new task
+                        DateTime before = t.At;
+                        Follow(fi, t); ReadTail(fi, t); t.Length = fi.Length;
+                        if (t.Cwd != t.Named) { t.Project = ProjectName(t.Cwd); t.Named = t.Cwd; }
                         if (t.Mood == Mood.Done && !t.Side && t.At != before && (now - t.At).TotalSeconds < 10) t.Cheer = now;
                     }
                     catch (IOException) { }
@@ -82,10 +83,12 @@ namespace Kepit
             foreach (string gone in new List<string>(tracks.Keys)) if (!seen.Contains(gone)) tracks.Remove(gone);
 
             Mood best = Mood.Idle; Track win = null; int bestRank = 0, busy = 0, sessions = 0; DateTime bestAt = DateTime.MinValue, newest = DateTime.MinValue;
-            foreach (Track t in tracks.Values)
+            foreach (KeyValuePair<string, Track> p in tracks)
             {
+                Track t = p.Value, parent = t.Side ? Parent(p.Key) : null;
                 if (t.At > newest) newest = t.At;
-                Mood m = Effective(t, now);
+                // Interrupting a session stops its subagents too, unless one logs something afterwards.
+                Mood m = parent != null && t.At <= parent.StoppedAt ? Mood.Idle : Effective(t, now);
                 if (!t.Side) sessions++; else if (m != Mood.Idle) busy++;
                 int rank = m == Mood.NeedsYou ? 3 : m == Mood.Idle ? 0 : m == Mood.Done ? 1 : 2;
                 if (rank > bestRank || (rank == bestRank && t.At > bestAt)) { best = m; bestRank = rank; bestAt = t.At; win = t; }
@@ -117,8 +120,8 @@ namespace Kepit
                 foreach (KeyValuePair<string, Track> p in tracks)
                     if (p.Value == t)
                     {
-                        int cut = p.Key.IndexOf(Subagents, StringComparison.Ordinal); Track parent;
-                        if (cut > 0 && tracks.TryGetValue(p.Key.Substring(0, cut) + ".jsonl", out parent) && parent.Mood != Mood.Done && parent.Mood != Mood.Idle) t = parent;
+                        Track parent = Parent(p.Key);
+                        if (parent != null && parent.Mood != Mood.Done && parent.Mood != Mood.Idle) t = parent;
                         break;
                     }
             string name = (m == Mood.NeedsYou || m == Mood.Done) && sessions > 1 && t.Project != "" ? " \u00b7 " + t.Project : "";
@@ -126,6 +129,33 @@ namespace Kepit
             int min = (int)((m == Mood.Done ? t.At : now) - t.Start).TotalMinutes;
             string time = min < 1 ? "" : min < 60 ? min + "m" : min / 60 + "h" + (min % 60 > 0 ? " " + min % 60 + "m" : "");
             return time == "" ? name : (m == Mood.Done ? " " : " \u00b7 ") + time + name;
+        }
+
+        /// The session a subagent's log belongs to, or null.
+        Track Parent(string path)
+        {
+            int cut = path.IndexOf(Subagents, StringComparison.Ordinal); Track t;
+            return cut > 0 && tracks.TryGetValue(path.Substring(0, cut) + ".jsonl", out t) ? t : null;
+        }
+
+        /// Names the Git repository around a folder, since Claude often moves into a subfolder. Otherwise the folder itself.
+        static string ProjectName(string cwd)
+        {
+            string near = null;
+            try
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (Path.IsPathRooted(cwd))
+                    for (DirectoryInfo d = new DirectoryInfo(cwd); d != null && d.FullName != home; d = d.Parent)
+                    {
+                        string git = Path.Combine(d.FullName, ".git");
+                        if (Directory.Exists(git)) return d.Name;
+                        if (near == null && File.Exists(git)) near = d.Name; // a worktree: prefer the repository if it is further up
+                    }
+            }
+            catch (Exception) { /* not a path on this machine */ }
+            if (near != null) return near;
+            string[] parts = cwd.TrimEnd('/', '\\').Split('/', '\\'); return parts[parts.Length - 1];
         }
 
         /// Collects logs one folder at a time, so a folder that can't be opened doesn't hide the rest.
@@ -152,8 +182,9 @@ namespace Kepit
                 case Mood.Thinking: return age < 300 ? Mood.Thinking : Mood.Idle;
                 // File edits are near-instant, so a long-pending one is most likely an approval prompt.
                 case Mood.Typing: return age < 25 ? Mood.Typing : age < 1800 ? Mood.NeedsYou : Mood.Idle;
+                // Long commands log nothing until they finish. Logs this old are dropped anyway.
                 case Mood.Hammer:
-                case Mood.Search: return age < 900 ? t.Mood : Mood.Idle;
+                case Mood.Search: return age < 2400 ? t.Mood : Mood.Idle;
             }
             return Mood.Idle;
         }
@@ -172,20 +203,40 @@ namespace Kepit
             }
         }
 
-        /// The compacting marker is followed by a few hundred KB of restored context, so ReadTail never reaches it.
-        /// Look through what was added since the last pass, plus a little overlap for a half-written line.
-        static void FindPacked(FileInfo fi, Track t)
+        /// Reads every whole line added since the last pass, up to 4 MB. ReadTail sees only the newest event, which misses
+        /// where a task began, a task that ended just before another, and the compacting marker (a few hundred KB of context follows it).
+        static void Follow(FileInfo fi, Track t)
         {
-            const string mark = "\"compact_boundary\"";
-            long added = t.Length < 0 || fi.Length < t.Length ? 1024 * 1024 : fi.Length - t.Length + 8192;
-            bool whole; string text = Tail(fi, Math.Min(added, 4 * 1024 * 1024), out whole);
-            if (text.IndexOf(mark, StringComparison.Ordinal) < 0) return;
-            foreach (string line in text.Split('\n'))
+            const string mark = "\"compact_boundary\""; const int most = 4 * 1024 * 1024;
+            string text; bool cut;
+            using (FileStream fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                if (line.IndexOf(mark, StringComparison.Ordinal) < 0) continue;
-                IDictionary<string, object> o; DateTime at;
-                try { o = Parse(line) as IDictionary<string, object>; } catch (Exception) { continue; }
-                if (Get(o, "type") as string == "system" && Get(o, "subtype") as string == "compact_boundary" && When(o, out at) && at > t.Packed) t.Packed = at;
+                if (fs.Length < t.Next) { t.Next = 0; t.Resting = true; } // rewritten
+                long start = Math.Max(t.Next, fs.Length - most);
+                cut = start > t.Next;
+                fs.Seek(start, SeekOrigin.Begin);
+                byte[] buf = new byte[fs.Length - start];
+                int n = 0, r;
+                while (n < buf.Length && (r = fs.Read(buf, n, buf.Length - n)) > 0) n += r;
+                while (n > 0 && buf[n - 1] != (byte)'\n') n--; // leave a half-written line for next time
+                if (n == 0) return;
+                text = Encoding.UTF8.GetString(buf, 0, n); t.Next = start + n;
+            }
+            string[] lines = text.Split('\n'); Track step = new Track();
+            for (int i = cut ? 1 : 0; i < lines.Length; i++)
+            {
+                if (lines[i].IndexOf(mark, StringComparison.Ordinal) >= 0)
+                {
+                    IDictionary<string, object> o = null; DateTime at;
+                    try { o = Parse(lines[i]) as IDictionary<string, object>; } catch (Exception) { /* not a whole line */ }
+                    if (Get(o, "type") as string == "system" && Get(o, "subtype") as string == "compact_boundary" && When(o, out at) && at > t.Packed) t.Packed = at;
+                }
+                if (!Classify(lines[i], step)) continue;
+                bool rest = step.Mood == Mood.Done || step.Mood == Mood.Idle;
+                // A task starts after a rest, or when someone types again after a long silence.
+                if (!rest && (t.Resting || (step.Typed && step.At - t.Last > TimeSpan.FromMinutes(30)))) t.Start = step.At;
+                if (step.Stopped) t.StoppedAt = step.At;
+                t.Resting = rest; t.Last = step.At;
             }
         }
 
@@ -274,6 +325,7 @@ namespace Kepit
             Mood m;
             if (type == "user")
                 m = body.StartsWith("[Request interrupted") || body.StartsWith("<local-command") || body.StartsWith("<command-") ? Mood.Idle : Mood.Thinking;
+            else if (true.Equals(Get(o, "isApiErrorMessage")) || Get(msg, "model") as string == "<synthetic>") m = Mood.Idle; // an error or filler from Claude Code, not a finished task
             else if (kind == "tool_use") m = ForTool(name);
             else if (kind == "text")
             {
@@ -282,7 +334,8 @@ namespace Kepit
             }
             else m = Mood.Thinking;
             string cwd = Get(o, "cwd") as string;
-            if (!string.IsNullOrEmpty(cwd)) { string[] parts = cwd.TrimEnd('/', '\\').Split('/', '\\'); t.Project = parts[parts.Length - 1]; }
+            if (!string.IsNullOrEmpty(cwd)) t.Cwd = cwd;
+            t.Typed = type == "user" && kind == "text"; t.Stopped = t.Typed && body.StartsWith("[Request interrupted", StringComparison.Ordinal);
             t.Mood = m; t.At = at; t.Side = true.Equals(Get(o, "isSidechain"));
             return true;
         }
