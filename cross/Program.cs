@@ -316,7 +316,8 @@ namespace Kepit
 
         static AppBuilder Build()
         {
-            return AppBuilder.Configure<KepitApp>().UsePlatformDetect().WithInterFont().With(new MacOSPlatformOptions { ShowInDock = false });
+            // On Linux, draw without the graphics card: the window is tiny, and loading a driver costs about 35 MB of memory.
+            return AppBuilder.Configure<KepitApp>().UsePlatformDetect().WithInterFont().With(new X11PlatformOptions { RenderingMode = new X11RenderingMode[] { X11RenderingMode.Software } }).With(new MacOSPlatformOptions { ShowInDock = false });
         }
 
         [STAThread]
