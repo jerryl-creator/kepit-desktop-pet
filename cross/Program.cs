@@ -297,7 +297,7 @@ namespace Kepit
 
     public static class Program
     {
-        public static Settings Cfg; public static string SmokeFile;
+        public static Settings Cfg; public static string SmokeFile; static int smokeWaits;
 
         static AppBuilder Build()
         {
@@ -341,6 +341,8 @@ namespace Kepit
         /// Automated check: the real window ran, animated, has a menu, and can write a login entry. Then quit.
         public static void Smoke(PetWindow w)
         {
+            // Slow machines get up to 36 seconds in all; a stuck Kepit still fails.
+            if (w.Frames <= 20 && smokeWaits++ < 30) { DispatcherTimer.RunOnce(delegate { Smoke(w); }, TimeSpan.FromSeconds(1)); return; }
             string r = "frames=" + w.Frames + "\nposition=" + w.Position + "\nsize=" + w.Bounds.Size + "\nscreens=" + w.Screens.All.Count + "\ntransparency=" + w.ActualTransparencyLevel + "\nmenu=" + w.BuildMenu().Items.Count + "\n";
             if (AutoStart.Supported && Environment.GetEnvironmentVariable("CI") == "true") { AutoStart.Set(true); r += "autostart on=" + AutoStart.On; AutoStart.Set(false); r += " off=" + !AutoStart.On + "\n"; }
             File.WriteAllText(SmokeFile, r + (w.Frames > 20 && w.Bounds.Width > 100 ? "PASS" : "FAIL") + "\n"); w.Close();

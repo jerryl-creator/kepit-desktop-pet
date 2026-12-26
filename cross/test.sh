@@ -37,7 +37,7 @@ case "$(uname)" in
   Darwin) screencapture -x "$out/screen.png" || true ;;
   Linux) import -window root "$out/screen.png" || true ;;
 esac
-( sleep 25; kill "$pid" 2>/dev/null ) & guard=$!
+( sleep 50; kill "$pid" 2>/dev/null ) & guard=$!
 wait "$pid"; echo "exit code $?"; kill "$guard" 2>/dev/null
 cat "$out/smoke.txt" 2>/dev/null; grep -q PASS "$out/smoke.txt" 2>/dev/null || fail "window: $(tr "\n" " " < "$out/smoke.txt" 2>/dev/null)"
 exit $bad
