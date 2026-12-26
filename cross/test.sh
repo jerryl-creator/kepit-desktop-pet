@@ -45,6 +45,17 @@ state two-one-asks "NeedsYou|0| · shop" p/a.jsonl "$(at /home/me/shop "$(tool A
 state windows-path "NeedsYou|0| · blog" p/a.jsonl "$(at /home/me/shop "$(tool Bash 1)")" q/b.jsonl "$(at "C:\\\\Code\\\\blog" "$(tool AskUserQuestion 5)")"
 state helpers "Search|2| · 2m" p/a.jsonl "$(tool Agent 150)" p/a/subagents/x.jsonl "$(tool Grep 1)" p/a/subagents/y.jsonl "$(tool Bash 3)"
 state helper-done "Hammer|0| · 2m" p/a.jsonl "$(tool Agent 150)" p/a/subagents/x.jsonl "$handback"
+# The clock starts at the prompt, even if Kepit started later or the last task had only just ended.
+typed() { echo "{\"type\":\"user\",\"timestamp\":\"$(stamp "$1")\",\"message\":{\"content\":\"${2:-hi}\"}}"; }
+ended() { echo "{\"type\":\"assistant\",\"timestamp\":\"$(stamp "$1")\",\"message\":{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}"; }
+state started-late "Hammer|0| · 20m" p/a.jsonl "$(typed 1210; tool Bash 1)"
+state back-to-back "Thinking|0| · 3m" p/a.jsonl "$(typed 1210; ended 190; typed 190)"
+state long-command "Hammer|0| · 30m" p/a.jsonl "$(tool Bash 1810)"
+state api-error "Idle|0|" p/a.jsonl "$(typed 9; echo "{\"isApiErrorMessage\":true,$(ended 1 | cut -c2-)")"
+state interrupted "Idle|0|" p/a.jsonl "$(tool Agent 30; typed 5 "[Request interrupted by user]")" p/a/subagents/x.jsonl "$(tool Bash 20)"
+state interrupted-background "Hammer|1|" p/a.jsonl "$(tool Agent 30; typed 5 "[Request interrupted by user]")" p/a/subagents/x.jsonl "$(tool Bash 2)"
+mkdir -p "$out/repo/shop/.git" "$out/repo/shop/src/utils"
+state subfolder "NeedsYou|0| · shop" p/a.jsonl "$(at "$out/repo/shop/src/utils" "$(tool AskUserQuestion 5)")" q/b.jsonl "$(at /home/me/blog "$(tool Bash 1)")"
 "$app" --sheet "$out/sheet.png" && [ -s "$out/sheet.png" ] && echo "ok   sheet" || fail "sheet"
 export KEPIT_HOME="$out/home"; rm -f "$out/smoke.txt"
 "$app" --smoke "$out/smoke.txt" & pid=$!
